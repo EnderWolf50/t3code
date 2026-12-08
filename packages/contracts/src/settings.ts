@@ -182,6 +182,29 @@ export const PanelAnimationDurationMs = Schema.Int.check(
 export type PanelAnimationDurationMs = typeof PanelAnimationDurationMs.Type;
 const DEFAULT_PANEL_ANIMATION_DURATION_MS: PanelAnimationDurationMs = 0;
 
+const percentSetting = (maximum: number, fallback: number) =>
+  Schema.Int.check(Schema.isBetween({ minimum: 0, maximum })).pipe(
+    Schema.withDecodingDefault(Effect.succeed(fallback)),
+  );
+export const ThemeBackgroundLayer = Schema.Literals(["off", "image", "dither"]);
+export type ThemeBackgroundLayer = typeof ThemeBackgroundLayer.Type;
+export const MAX_THEME_BACKGROUND_BRIGHTNESS = 200;
+export const MAX_THEME_BACKGROUND_BLUR = 24;
+/**
+ * The app's own layer under the conversation for a theme's background image. While `layer` is
+ * "off", only theme CSS paints `--theme-background-image`, so existing themes look the same.
+ */
+export const ThemeBackgroundSettings = Schema.Struct({
+  layer: ThemeBackgroundLayer.pipe(Schema.withDecodingDefault(Effect.succeed("off" as const))),
+  brightness: percentSetting(MAX_THEME_BACKGROUND_BRIGHTNESS, 100),
+  blur: percentSetting(MAX_THEME_BACKGROUND_BLUR, 0),
+  opacity: percentSetting(100, 100),
+  overlay: percentSetting(100, 0),
+  fade: percentSetting(100, 100),
+  composerOpacity: percentSetting(100, 100),
+});
+export type ThemeBackgroundSettings = typeof ThemeBackgroundSettings.Type;
+
 export const MIN_INTERFACE_FONT_SIZE = 12;
 export const MAX_INTERFACE_FONT_SIZE = 20;
 export const InterfaceFontSize = Schema.Int.check(
@@ -512,6 +535,7 @@ export const ClientSettingsSchema = Schema.Struct({
   glassOpacity: GlassOpacity.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_GLASS_OPACITY)),
   ),
+  themeBackground: ThemeBackgroundSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   fontSizeInterface: InterfaceFontSize.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_INTERFACE_FONT_SIZE)),
   ),
@@ -2470,6 +2494,7 @@ export const ClientSettingsPatch = Schema.Struct({
   diffLayout: Schema.optionalKey(DiffLayout),
   environmentIdentificationMode: Schema.optionalKey(EnvironmentIdentificationMode),
   glassOpacity: Schema.optionalKey(GlassOpacity),
+  themeBackground: Schema.optionalKey(ThemeBackgroundSettings),
   onboardingCompletedAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
   githubStarPromptDismissed: Schema.optionalKey(Schema.Boolean),
   fontSizeInterface: Schema.optionalKey(InterfaceFontSize),

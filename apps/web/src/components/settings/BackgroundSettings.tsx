@@ -1,0 +1,209 @@
+import { useSyncExternalStore, type CSSProperties } from "react";
+import {
+  DEFAULT_UNIFIED_SETTINGS,
+  MAX_THEME_BACKGROUND_BLUR,
+  MAX_THEME_BACKGROUND_BRIGHTNESS,
+  type ThemeBackgroundLayer,
+  type ThemeBackgroundSettings,
+} from "@t3tools/contracts/settings";
+import { msg, useGT, useMessages, type Msg } from "gt-react";
+
+import { getThemeBackgroundUrl, subscribeThemeBackgroundUrl } from "../../themeBackground";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
+import { useSearchableSetting } from "./settingsSearch";
+import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+
+const LAYER_LABELS: Record<ThemeBackgroundLayer, string | Msg> = {
+  off: msg({ context: "background layer" })`Off`,
+  image: msg({ context: "background layer" })`Image`,
+  dither: msg({ context: "background layer" })`Dithered`,
+};
+
+type SliderKey = Exclude<keyof ThemeBackgroundSettings, "layer">;
+
+function SliderRow({
+  id,
+  title,
+  description,
+  resetLabel,
+  max,
+  unit,
+  value,
+  onChange,
+}: {
+  id: SliderKey;
+  title: string;
+  description: string;
+  resetLabel: string;
+  max: number;
+  unit: string;
+  value: number;
+  onChange: (key: SliderKey, value: number) => void;
+}) {
+  const fallback = DEFAULT_UNIFIED_SETTINGS.themeBackground[id];
+  const ratio = value / max;
+  const inputId = `theme-background-${id}`;
+  return (
+    <SettingsRow
+      title={title}
+      description={description}
+      resetAction={
+        value !== fallback ? (
+          <SettingResetButton ariaLabel={resetLabel} onClick={() => onChange(id, fallback)} />
+        ) : null
+      }
+      control={
+        <div className="flex w-full items-center gap-3 sm:w-52">
+          <output
+            className="min-w-14 rounded-md bg-muted px-2 py-1 text-center font-mono text-xs font-medium tabular-nums text-foreground"
+            htmlFor={inputId}
+          >
+            {value}
+            {unit}
+          </output>
+          <input
+            aria-label={title}
+            className="settings-slider min-w-0 flex-1"
+            id={inputId}
+            max={max}
+            min={0}
+            onChange={(event) => {
+              const next = Number(event.currentTarget.value);
+              if (Number.isInteger(next) && next >= 0 && next <= max) onChange(id, next);
+            }}
+            step={1}
+            style={
+              {
+                "--settings-slider-progress": `${ratio * 100}%`,
+                "--settings-slider-fill-offset": `${0.5 - ratio}rem`,
+              } as CSSProperties
+            }
+            type="range"
+            value={value}
+          />
+        </div>
+      }
+    />
+  );
+}
+
+/** The app's own layer for a theme's background image; see ThemeBackgroundLayer. */
+export function BackgroundSection() {
+  const gt = useGT();
+  const m = useMessages();
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const hasImage =
+    useSyncExternalStore(subscribeThemeBackgroundUrl, getThemeBackgroundUrl, () => null) !== null;
+  const background = settings.themeBackground;
+  const update = (patch: Partial<ThemeBackgroundSettings>) =>
+    updateSettings({ themeBackground: { ...background, ...patch } });
+  const onSliderChange = (key: SliderKey, value: number) => update({ [key]: value });
+
+  return (
+    <SettingsSection id="appearance-background" title={gt`Background image`}>
+      <SettingsRow
+        {...searchableSetting("theme-background")}
+        description={
+          hasImage
+            ? gt`Draw the theme's background image under the conversation, optionally dithered. Off leaves it to the theme's CSS.`
+            : gt`Only themes that publish a background image use this. The current theme has none.`
+        }
+        resetAction={
+          background.layer !== DEFAULT_UNIFIED_SETTINGS.themeBackground.layer ? (
+            <SettingResetButton
+              ariaLabel={gt`Reset background layer to default`}
+              onClick={() => update({ layer: DEFAULT_UNIFIED_SETTINGS.themeBackground.layer })}
+            />
+          ) : null
+        }
+        control={
+          <div className="w-full sm:w-40">
+            <Select
+              value={background.layer}
+              onValueChange={(value) => {
+                if (value === "off" || value === "image" || value === "dither")
+                  update({ layer: value });
+              }}
+            >
+              <SelectTrigger size="sm" className="w-full min-w-0" aria-label={gt`Background layer`}>
+                <SelectValue>{m(LAYER_LABELS[background.layer])}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem value="off">{gt`Off (default)`}</SelectItem>
+                <SelectItem value="image">{m(LAYER_LABELS.image)}</SelectItem>
+                <SelectItem value="dither">{m(LAYER_LABELS.dither)}</SelectItem>
+              </SelectPopup>
+            </Select>
+          </div>
+        }
+      />
+      {background.layer === "off" ? null : (
+        <>
+          <SliderRow
+            id="brightness"
+            title={gt`Brightness`}
+            description={gt`Darken or brighten the image.`}
+            resetLabel={gt`Reset background brightness to default`}
+            max={MAX_THEME_BACKGROUND_BRIGHTNESS}
+            unit="%"
+            value={background.brightness}
+            onChange={onSliderChange}
+          />
+          <SliderRow
+            id="blur"
+            title={gt`Blur`}
+            description={gt`Soften the image.`}
+            resetLabel={gt`Reset background blur to default`}
+            max={MAX_THEME_BACKGROUND_BLUR}
+            unit="px"
+            value={background.blur}
+            onChange={onSliderChange}
+          />
+          <SliderRow
+            id="opacity"
+            title={gt`Image opacity`}
+            description={gt`How strongly the image shows through the theme's background color.`}
+            resetLabel={gt`Reset background image opacity to default`}
+            max={100}
+            unit="%"
+            value={background.opacity}
+            onChange={onSliderChange}
+          />
+          <SliderRow
+            id="overlay"
+            title={gt`Overlay`}
+            description={gt`Cover the image with the theme's background color to keep text readable.`}
+            resetLabel={gt`Reset background overlay to default`}
+            max={100}
+            unit="%"
+            value={background.overlay}
+            onChange={onSliderChange}
+          />
+          <SliderRow
+            id="fade"
+            title={gt`Bottom fade`}
+            description={gt`Fade the image into the background color toward the composer.`}
+            resetLabel={gt`Reset background fade to default`}
+            max={100}
+            unit="%"
+            value={background.fade}
+            onChange={onSliderChange}
+          />
+          <SliderRow
+            id="composerOpacity"
+            title={gt`Composer opacity`}
+            description={gt`How solid the composer is over the image. Replaces glass opacity for the composer while the layer is on.`}
+            resetLabel={gt`Reset composer opacity to default`}
+            max={100}
+            unit="%"
+            value={background.composerOpacity}
+            onChange={onSliderChange}
+          />
+        </>
+      )}
+    </SettingsSection>
+  );
+}

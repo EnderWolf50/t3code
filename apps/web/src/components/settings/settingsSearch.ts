@@ -503,6 +503,14 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/appearance",
   },
   {
+    id: "theme-background",
+    title: msg("Background layer"),
+    to: "/settings/appearance",
+    searchTerms: [
+      msg("theme background image wallpaper dither brightness blur opacity overlay fade composer"),
+    ],
+  },
+  {
     id: "project-grouping",
     title: msg("Project grouping"),
     to: "/settings/general",

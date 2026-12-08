@@ -2861,3 +2861,61 @@ code {
 .messages-timeline-scroll:focus-visible {
   outline: none;
 }
+
+/* Settings → Appearance → Background layer (ThemeBackgroundLayer.tsx). The isolation keeps the
+   layer above the area's own background and below its content. */
+[data-workspace-area="conversation"]:has(> [data-theme-background-layer]) {
+  isolation: isolate;
+}
+[data-workspace-area="conversation"]:has(> [data-theme-background-layer])
+  ~ [data-chat-composer-overlay]
+  [data-slot="composer-shell"] {
+  --glass-opacity: var(--theme-background-composer-opacity);
+}
+[data-theme-background-layer] {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  background: var(--background);
+}
+[data-theme-background-layer] > * {
+  position: absolute;
+  inset: 0;
+}
+[data-theme-background-image] > canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+[data-theme-background-image] {
+  opacity: calc(var(--theme-background-opacity) * 0.6);
+}
+.dark [data-theme-background-image] {
+  opacity: calc(var(--theme-background-opacity) * 0.7);
+}
+[data-theme-background-overlay] {
+  background: var(--background);
+  opacity: var(--theme-background-overlay);
+}
+[data-theme-background-fade] {
+  opacity: var(--theme-background-fade);
+  background: linear-gradient(
+    to bottom,
+    transparent 30%,
+    color-mix(in srgb, var(--background) 48%, transparent) 48%,
+    color-mix(in srgb, var(--background) 86%, transparent) 66%,
+    var(--background) 82%
+  );
+}
+.dark [data-theme-background-fade] {
+  background: linear-gradient(
+    to bottom,
+    transparent 12%,
+    color-mix(in srgb, var(--background) 30%, transparent) 34%,
+    color-mix(in srgb, var(--background) 68%, transparent) 52%,
+    color-mix(in srgb, var(--background) 92%, transparent) 70%,
+    var(--background) 88%
+  );
+}

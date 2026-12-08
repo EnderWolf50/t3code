@@ -17,6 +17,7 @@ let appliedThemeId: string | undefined;
 let shownKey: string | null = null;
 let loading: AbortController | null = null;
 let objectUrl: string | null = null;
+const urlListeners = new Set<() => void>();
 
 function show(nextUrl: string | null): void {
   const root = document.documentElement;
@@ -24,6 +25,17 @@ function show(nextUrl: string | null): void {
   else root.style.setProperty(THEME_BACKGROUND_VARIABLE, `url("${nextUrl}")`);
   if (objectUrl !== null) URL.revokeObjectURL(objectUrl);
   objectUrl = nextUrl;
+  for (const listener of urlListeners) listener();
+}
+
+/** The blob URL behind `--theme-background-image`, for layers that draw the image themselves. */
+export function getThemeBackgroundUrl(): string | null {
+  return objectUrl;
+}
+
+export function subscribeThemeBackgroundUrl(listener: () => void): () => void {
+  urlListeners.add(listener);
+  return () => urlListeners.delete(listener);
 }
 
 async function loadBackground(

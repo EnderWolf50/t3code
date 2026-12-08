@@ -107,6 +107,12 @@ function startClientAppearance(): void {
         root.style.removeProperty("--glass-blur");
       }
     }
+    if (previous?.themeBackground.composerOpacity !== settings.themeBackground.composerOpacity) {
+      root.style.setProperty(
+        "--theme-background-composer-opacity",
+        `${settings.themeBackground.composerOpacity}%`,
+      );
+    }
     if (
       previous?.fontFamilySans !== settings.fontFamilySans ||
       previous.fontFamilyCode !== settings.fontFamilyCode ||

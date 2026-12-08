@@ -91,3 +91,13 @@ Place a JPEG, PNG, or WebP file (up to 16 MB) next to a published theme file wit
 ```
 
 Delete the image file to remove it.
+
+#### Background layer
+
+To show a theme's background image without writing CSS, open **Settings → Appearance → Background image** (web and desktop, per device) and set **Background layer** to **Image** or **Dithered**. The layer covers whatever the theme's CSS paints under the conversation, so leave it **Off** to keep the theme's own look. Mobile does not show background images.
+
+- **Dithered** redraws the image as a pixel-art ordered dither, recomputed whenever the window, zoom, or display changes, so it stays crisp at any size.
+- **Brightness**, **Blur**, and **Image opacity** adjust the image; **Overlay** covers it with the theme's background color, and **Bottom fade** fades it out toward the composer.
+- **Composer opacity** replaces **Glass opacity** for the composer while the layer is on.
+
+Theme CSS can style the layer through `[data-theme-background-layer]` (its value is `image` or `dither`) and the image inside it through `[data-theme-background-image]`.
