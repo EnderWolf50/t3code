@@ -142,6 +142,25 @@ describe("persistClientSettingsPatch", () => {
     expect(persistenceMocks.setClientSettings).toHaveBeenNthCalledWith(2, secondSettings);
   });
 
+  it("keeps the background fields a partial patch omits", async () => {
+    const saved = {
+      ...DEFAULT_CLIENT_SETTINGS,
+      themeBackground: {
+        ...DEFAULT_CLIENT_SETTINGS.themeBackground,
+        layer: "dither" as const,
+        brightness: 80,
+      },
+    };
+    __setClientSettingsForTests(saved);
+
+    await persistClientSettingsPatch({ themeBackground: { blur: 6 } });
+
+    expect(persistenceMocks.setClientSettings).toHaveBeenLastCalledWith({
+      ...saved,
+      themeBackground: { ...saved.themeBackground, blur: 6 },
+    });
+  });
+
   // regression: #35010 a save in one tab reverted settings another tab saved after it loaded
   it("keeps a setting another tab saved after this tab loaded", async () => {
     vi.stubGlobal("window", new EventTarget());

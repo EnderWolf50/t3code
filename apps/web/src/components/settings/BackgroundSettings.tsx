@@ -99,7 +99,7 @@ export function BackgroundSection() {
     useSyncExternalStore(subscribeThemeBackgroundUrl, getThemeBackgroundUrl, () => null) !== null;
   const background = settings.themeBackground;
   const update = (patch: Partial<ThemeBackgroundSettings>) =>
-    updateSettings({ themeBackground: { ...background, ...patch } });
+    updateSettings({ themeBackground: patch });
   const onSliderChange = (key: SliderKey, value: number) => update({ [key]: value });
 
   return (
