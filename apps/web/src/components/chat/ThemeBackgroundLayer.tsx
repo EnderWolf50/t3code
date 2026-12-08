@@ -6,6 +6,22 @@ import { startDitherCanvas } from "../../themeBackgroundDither";
 
 const PLAIN_IMAGE = "var(--theme-background-image) center / cover no-repeat";
 
+/** Its own component so the renderer restarts only for a new image, not a filter change. */
+function DitherCanvas({ url }: { url: string }) {
+  return (
+    <canvas
+      ref={(canvas) => {
+        if (canvas === null) return;
+        // The plain image shows through until a dithered frame lands, and whenever dithering fails.
+        canvas.style.background = PLAIN_IMAGE;
+        return startDitherCanvas(canvas, url, (dithered) => {
+          canvas.style.background = dithered ? "" : PLAIN_IMAGE;
+        });
+      }}
+    />
+  );
+}
+
 /**
  * Paints the active theme's background image under the conversation when the user turns the
  * layer on. Its own opaque base hides anything theme CSS painted there.
@@ -37,15 +53,7 @@ export function ThemeBackgroundLayer() {
     >
       {settings.layer === "dither" ? (
         <div data-theme-background-image="dither" style={imageStyle}>
-          <canvas
-            key={url}
-            ref={(canvas) => {
-              if (canvas === null) return;
-              const stop = startDitherCanvas(canvas, url);
-              if (stop === null) canvas.style.background = PLAIN_IMAGE;
-              return stop ?? undefined;
-            }}
-          />
+          <DitherCanvas key={url} url={url} />
         </div>
       ) : (
         <div
