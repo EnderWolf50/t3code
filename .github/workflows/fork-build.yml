@@ -1,0 +1,311 @@
+name: Fork build
+
+# Daily: rebase the feature branch onto upstream main (locally, never pushed),
+# build the Windows x64 installer from the result, and publish it as a nightly
+# release of this fork, which installs of the fork build update from.
+# See README.md on this branch.
+
+on:
+  schedule:
+    - cron: "17 1 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: fork-build
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  UPSTREAM_REPO: pingdotgg/t3code
+  FEATURE_BRANCH: feat/background-appearance
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  prepare:
+    name: Rebase onto upstream main
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      build: ${{ steps.prepare.outputs.build }}
+      version: ${{ steps.prepare.outputs.version }}
+      upstream_sha: ${{ steps.prepare.outputs.upstream_sha }}
+      feature_sha: ${{ steps.prepare.outputs.feature_sha }}
+      rebased_sha: ${{ steps.prepare.outputs.rebased_sha }}
+      marker: ${{ steps.prepare.outputs.marker }}
+    steps:
+      - name: Checkout automation scripts
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: .github/scripts
+
+      - id: prepare
+        name: Rebase or skip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/prepare-fork-build.sh
+
+      - name: Upload rebased source
+        if: steps.prepare.outputs.build == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rebased-source
+          path: ${{ runner.temp }}/rebased-source/rebased.bundle
+          if-no-files-found: error
+          retention-days: 1
+
+  # The Windows app embeds this archive as its WSL backend runtime, and its JS
+  # bundle (server, web client, Electron main) is reused by the Windows job,
+  # as upstream's release.yml does.
+  cli_linux:
+    name: Linux CLI archive and JS bundle
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      T3CODE_TELEMETRY_CHANNEL: dev
+    steps:
+      - name: Download rebased source
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rebased-source
+          path: ${{ runner.temp }}/rebased-source
+
+      # .repos holds vendored references with gitlinks that actions/checkout trips on.
+      - name: Check out the rebased tree
+        env:
+          UPSTREAM_SHA: ${{ needs.prepare.outputs.upstream_sha }}
+        run: |
+          set -euo pipefail
+          git init -q .
+          git fetch -q --no-tags --depth=1 "https://github.com/$UPSTREAM_REPO.git" "$UPSTREAM_SHA"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git fetch -q --no-tags "$RUNNER_TEMP/rebased-source/rebased.bundle" fork-build
+          git -c checkout.workers=0 checkout -q --detach FETCH_HEAD
+          git log --oneline -2
+
+      # The same public identifiers official builds carry; .env.example names them.
+      - name: Use the public T3 Connect config
+        run: grep -E '^T3CODE_(CLERK_PUBLISHABLE_KEY|CLERK_JWT_TEMPLATE|CLERK_CLI_OAUTH_CLIENT_ID|RELAY_URL)=' .env.example >> "$GITHUB_ENV"
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+
+      - name: Align package versions to the build version
+        run: node scripts/update-release-package-versions.ts "$VERSION"
+
+      - name: Build JS bundle
+        run: vp run build:desktop:bundle
+
+      # upload-artifact skips hidden files, so the Vite manifest travels under another name.
+      - name: Stage web asset manifest
+        run: |
+          manifest=apps/server/dist/client/.vite/manifest.json
+          if [[ -f "$manifest" ]]; then cp "$manifest" apps/server/dist/client/vite-manifest.release.json; fi
+
+      - name: Upload JS bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: js-bundle
+          path: |
+            apps/server/dist
+            apps/desktop/dist-electron
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Apply web client branding
+        run: node scripts/apply-web-brand-assets.ts nightly apps/server/dist/client
+
+      - name: Build resource monitor
+        run: cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target x86_64-unknown-linux-gnu
+
+      - name: Build CLI single-executable
+        run: node apps/server/scripts/cli.ts build-exe --verbose
+
+      - name: Build CLI archive
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/cli-resource-monitor/linux-x64"
+          cp native/resource-monitor/target/x86_64-unknown-linux-gnu/release/t3-resource-monitor "$RUNNER_TEMP/cli-resource-monitor/linux-x64/"
+          command -v patchelf || { sudo apt-get update && sudo apt-get install -y patchelf; }
+          node scripts/build-cli-archive.ts \
+            --platform linux --arch x64 --version "$VERSION" \
+            --resource-monitor-dir "$RUNNER_TEMP/cli-resource-monitor" \
+            --output-dir release-cli
+
+      - name: Smoke-test CLI archive
+        run: node scripts/smoke-cli-archive.ts --archive release-cli/* --expect-version "$VERSION"
+
+      - name: Upload CLI archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-linux-x64
+          path: release-cli/*
+          if-no-files-found: error
+          compression-level: 0
+
+  desktop_win:
+    name: Windows x64 installer
+    needs: [prepare, cli_linux]
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      # Bakes this fork into app-update.yml, so installs update from its releases.
+      T3CODE_DESKTOP_UPDATE_REPOSITORY: ${{ github.repository }}
+      T3CODE_TELEMETRY_CHANNEL: dev
+    steps:
+      - name: Download rebased source
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rebased-source
+          path: ${{ runner.temp }}/rebased-source
+
+      - name: Check out the rebased tree
+        env:
+          UPSTREAM_SHA: ${{ needs.prepare.outputs.upstream_sha }}
+        run: |
+          set -euo pipefail
+          git init -q .
+          git config core.longpaths true
+          git fetch -q --no-tags --depth=1 "https://github.com/$UPSTREAM_REPO.git" "$UPSTREAM_SHA"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git fetch -q --no-tags "$RUNNER_TEMP/rebased-source/rebased.bundle" fork-build
+          git -c checkout.workers=0 checkout -q --detach FETCH_HEAD
+          git log --oneline -2
+
+      - name: Use the public T3 Connect config
+        run: grep -E '^T3CODE_(CLERK_PUBLISHABLE_KEY|CLERK_JWT_TEMPLATE|CLERK_CLI_OAUTH_CLIENT_ID|RELAY_URL)=' .env.example >> "$GITHUB_ENV"
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+
+      - name: Install dependencies
+        run: vp install --filter=@t3tools/desktop... --filter=t3... --filter=@t3tools/scripts...
+
+      - name: Align package versions to the build version
+        run: node scripts/update-release-package-versions.ts "$VERSION"
+
+      - name: Download JS bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: js-bundle
+          path: apps
+
+      - name: Restore web asset manifest
+        run: |
+          client=apps/server/dist/client
+          if [[ -f "$client/vite-manifest.release.json" ]]; then
+            mkdir -p "$client/.vite"
+            mv "$client/vite-manifest.release.json" "$client/.vite/manifest.json"
+          fi
+
+      - name: Download Linux CLI archive for WSL
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cli-linux-x64
+          path: wsl-runtime
+
+      # Unsigned: the fork has no code-signing certificate.
+      - name: Build desktop installer
+        run: |
+          set -euo pipefail
+          vp run dist:desktop:win --arch x64 --build-version "$VERSION" --skip-build \
+            --wsl-runtime "$(ls "$GITHUB_WORKSPACE"/wsl-runtime/t3-*-linux-x64.tar.gz)" --verbose
+
+      # builder-debug.yml is electron-builder's config dump, not an update feed.
+      - name: Collect release assets
+        run: |
+          set -euo pipefail
+          mkdir -p release-publish
+          cp release/*.exe release/*.blockmap release-publish/
+          for manifest in release/*.yml; do
+            [[ "$manifest" == */builder-debug.yml ]] || cp "$manifest" release-publish/
+          done
+          ls -l release-publish
+
+      - name: Upload installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-win-x64
+          path: release-publish/*
+          if-no-files-found: error
+          compression-level: 0
+
+  # The patched electron-updater reads releases.atom, then the update-feed
+  # release's nightly.json pointer, then the releases API. This fork still holds
+  # upstream's tags with no releases behind them, so the pointer names the
+  # newest fork build, and fork versions sort above those tags.
+  release:
+    name: Publish release
+    needs: [prepare, cli_linux, desktop_win]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      UPSTREAM_SHA: ${{ needs.prepare.outputs.upstream_sha }}
+      FEATURE_SHA: ${{ needs.prepare.outputs.feature_sha }}
+      REBASED_SHA: ${{ needs.prepare.outputs.rebased_sha }}
+      MARKER: ${{ needs.prepare.outputs.marker }}
+    steps:
+      - name: Download build outputs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "{desktop-win-x64,cli-linux-x64}"
+          merge-multiple: true
+          path: assets
+
+      - name: Publish release and point the update feed at it
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          notes="$RUNNER_TEMP/notes.md"
+          cd assets
+          sha256sum t3-*.tar.gz > SHA256SUMS
+          cat > "$notes" <<EOF
+          Fork build: \`$FEATURE_BRANCH\` rebased onto $UPSTREAM_REPO main. Windows x64 only, unsigned.
+
+          - Upstream main: $UPSTREAM_REPO@$UPSTREAM_SHA
+          - \`$FEATURE_BRANCH\`: $GH_REPO@$FEATURE_SHA (the tag points here)
+          - Rebased commit that was built (not pushed): \`$REBASED_SHA\`
+
+          $MARKER
+          EOF
+          # A draft until every asset is attached, so no updater sees a half-uploaded release.
+          gh release create "$tag" --draft --prerelease --target "$FEATURE_SHA" \
+            --title "T3 Code Nightly $VERSION (fork)" --notes-file "$notes" \
+            ./*.exe ./*.blockmap ./*.yml ./t3-*.tar.gz SHA256SUMS
+          gh release edit "$tag" --draft=false --prerelease --latest=false
+
+          gh api "repos/$GH_REPO/releases/tags/$tag" --jq '{tag_name, name, body}' > "$RUNNER_TEMP/nightly.json"
+          gh release view update-feed > /dev/null 2>&1 ||
+            gh release create update-feed --prerelease --latest=false --title "Update feed" \
+              --notes "The desktop updater reads nightly.json here to find the newest fork build. Do not delete this release."
+          gh release upload update-feed "$RUNNER_TEMP/nightly.json" --clobber
+          gh release edit update-feed --draft=false --prerelease --latest=false
+
+          {
+            echo "## Published $tag"
+            echo
+            echo "$GITHUB_SERVER_URL/$GH_REPO/releases/tag/$tag"
+            echo
+            echo '| Asset | Bytes |'
+            echo '| --- | ---: |'
+            for file in *; do echo "| \`$file\` | $(stat -c %s "$file") |"; done
+          } >> "$GITHUB_STEP_SUMMARY"
