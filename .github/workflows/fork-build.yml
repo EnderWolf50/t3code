@@ -300,13 +300,17 @@ jobs:
           Fork build: \`$FEATURE_BRANCH\` rebased onto $UPSTREAM_REPO main. Windows x64 only, unsigned.
 
           - Upstream main: $UPSTREAM_REPO@$UPSTREAM_SHA
-          - \`$FEATURE_BRANCH\`: $GH_REPO@$FEATURE_SHA (the tag points here)
+          - \`$FEATURE_BRANCH\`: $GH_REPO@$FEATURE_SHA
           - Rebased commit that was built (not pushed): \`$REBASED_SHA\`
+
+          The tag marks the automation commit that built this, not the source.
 
           $MARKER
           EOF
+          # GITHUB_TOKEN may not tag a commit whose workflow files differ from
+          # the default branch's (403), so the tag goes on this workflow's commit.
           # A draft until every asset is attached, so no updater sees a half-uploaded release.
-          gh release create "$tag" --draft --prerelease --target "$FEATURE_SHA" \
+          gh release create "$tag" --draft --prerelease --target "$GITHUB_SHA" \
             --title "T3 Code Nightly $VERSION (fork)" --notes-file "$notes" \
             ./*.exe ./*.blockmap ./*.yml ./t3-*.tar.gz SHA256SUMS
           gh release edit "$tag" --draft=false --prerelease --latest=false
