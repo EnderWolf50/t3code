@@ -57,8 +57,22 @@ describe("decodeThemeBackgroundSettings", () => {
         overlay: "10",
         fade: -1,
         composerOpacity: 40,
+        fabric: "yes",
       }),
     ).toEqual({ ...store.DEFAULT_THEME_BACKGROUND_SETTINGS, brightness: 80, composerOpacity: 40 });
+  });
+
+  it("defaults fabric to off and decodes only a boolean", async () => {
+    const store = await loadStore(fakeStorage());
+    expect(store.DEFAULT_THEME_BACKGROUND_SETTINGS.fabric).toBe(false);
+    expect(store.decodeThemeBackgroundSettings({}).fabric).toBe(false);
+    expect(store.decodeThemeBackgroundSettings({ fabric: true }).fabric).toBe(true);
+    for (const invalid of [1, "true", null, {}]) {
+      expect(store.decodeThemeBackgroundSettings({ fabric: invalid, blur: 6 })).toEqual({
+        ...store.DEFAULT_THEME_BACKGROUND_SETTINGS,
+        blur: 6,
+      });
+    }
   });
 
   it.each([null, undefined, 3, "text", []])("falls back to defaults for %j", async (input) => {
@@ -112,6 +126,37 @@ describe("stored settings", () => {
     };
     expect(store.getThemeBackgroundSettings()).toEqual(expected);
     expect(JSON.parse(storage.items.get(KEY) ?? "null")).toEqual(expected);
+  });
+
+  it("patches fabric alone, keeping the rest, and drops an invalid value", async () => {
+    const storage = fakeStorage({ [KEY]: JSON.stringify({ layer: "image", blur: 5 }) });
+    const store = await loadStore(storage);
+
+    store.updateThemeBackgroundSettings({ fabric: true });
+    expect(store.getThemeBackgroundSettings()).toEqual({
+      ...store.DEFAULT_THEME_BACKGROUND_SETTINGS,
+      layer: "image",
+      blur: 5,
+      fabric: true,
+    });
+    expect(JSON.parse(storage.items.get(KEY) ?? "null")).toMatchObject({ fabric: true, blur: 5 });
+
+    store.updateThemeBackgroundSettings({ fabric: "off" as unknown as boolean, blur: 7 });
+    expect(store.getThemeBackgroundSettings()).toMatchObject({ fabric: true, blur: 7 });
+
+    store.updateThemeBackgroundSettings({ fabric: false });
+    expect(store.getThemeBackgroundSettings().fabric).toBe(false);
+  });
+
+  it("counts fabric as a change from the defaults and restores it", async () => {
+    const storage = fakeStorage();
+    const store = await loadStore(storage);
+    expect(store.isDefaultThemeBackgroundSettings(store.getThemeBackgroundSettings())).toBe(true);
+    store.updateThemeBackgroundSettings({ fabric: true });
+    expect(store.isDefaultThemeBackgroundSettings(store.getThemeBackgroundSettings())).toBe(false);
+    store.resetThemeBackgroundSettings();
+    expect(store.getThemeBackgroundSettings().fabric).toBe(false);
+    expect(storage.items.has(KEY)).toBe(false);
   });
 
   it("ignores an invalid patch field and keeps the saved value", async () => {

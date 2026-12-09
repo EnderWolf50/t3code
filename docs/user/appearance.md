@@ -105,3 +105,12 @@ Theme CSS can style the layer through `[data-theme-background-layer]` (its value
 These settings are per device. They live in this frontend's browser storage, not in your synced client settings or on a server, so each device and each frontend origin keeps its own values and **Restore defaults** clears them. They survive restarts and frontend reloads, and open windows follow a change right away.
 
 To use this on the official desktop app, load a build of this fork with **View → Use Custom Frontend…**. Run `vp build` in `apps/web`, choose **View → Use Custom Frontend…**, paste the absolute path of `apps/web/dist` (the folder that holds `index.html`) or choose **Browse…**, and choose **Trust and Use**. The official app keeps its own server and desktop shell, and the background settings stay in the frontend, so the official app never drops them. See [Custom frontends on desktop](./custom-frontends.md) for rebuilding after an update and for switching back.
+
+#### Animated dither
+
+**Settings → Appearance → Background image → Animated dither** (web and desktop, per device, off by default) draws a slow, drifting dithered pattern over the background and under the conversation's content. It works with any **Background layer** setting, including **Off**, and sits above the theme's own background image, the app's image layer, and that layer's overlay and fade.
+
+- The pattern is an 8×8 ordered dither in 3 px cells, so it looks the same at any display scaling. It is drawn on a WebGL2 canvas at no more than 30 frames per second; a device without WebGL2 shows nothing.
+- It is drawn at 20% opacity in light appearance and 25% in dark appearance (multiply and screen blending), in the color `#778abd`.
+- It stops while the window is hidden or scrolled out of view, and shows one still frame when your system asks to reduce motion.
+- Theme CSS can recolor it by setting `--theme-background-fabric-ink` to any CSS color, for example `:root { --theme-background-fabric-ink: #c0a060; }`. It can also restyle the canvas through `[data-theme-background-fabric]`.

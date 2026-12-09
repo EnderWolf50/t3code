@@ -511,6 +511,12 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "theme-background-fabric",
+    title: msg("Animated dither"),
+    to: "/settings/appearance",
+    searchTerms: [msg("fabric animated dither pattern texture noise background motion")],
+  },
+  {
     id: "project-grouping",
     title: msg("Project grouping"),
     to: "/settings/general",

@@ -24582,5 +24582,9 @@
   "71252e1f31d554f4": "Composer opacity",
   "d2e48b1514ebe366": "How solid the composer is over the image. Replaces glass opacity for the composer while the layer is on.",
   "5551f0b9ecc6935f": "Reset composer opacity to default",
-  "499c64a60e60197f": "theme background image wallpaper dither brightness blur opacity overlay fade composer"
+  "499c64a60e60197f": "theme background image wallpaper dither brightness blur opacity overlay fade composer",
+  "96cf3829da97d3ff": "Animate a slow, dithered pattern over the background, in a color a theme can set. It pauses while the window is hidden, and holds a still frame when your system asks to reduce motion.",
+  "30a4a04fa829a687": "Reset animated dither to default",
+  "8a97c1997d32a143": "Animated dither",
+  "db29929caf75423d": "fabric animated dither pattern texture noise background motion"
 }

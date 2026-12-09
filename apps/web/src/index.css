@@ -2862,9 +2862,13 @@ code {
   outline: none;
 }
 
-/* Settings → Appearance → Background layer (ThemeBackgroundLayer.tsx). The isolation keeps the
-   layer above the area's own background and below its content. */
-[data-workspace-area="conversation"]:has(> [data-theme-background-layer]) {
+/* Settings → Appearance → Background layer (ThemeBackgroundLayer.tsx) and its animated dither
+   (ThemeBackgroundFabric.tsx). The isolation keeps both above the area's own background and below
+   its content. */
+[data-workspace-area="conversation"]:has(
+  > [data-theme-background-layer],
+  > [data-theme-background-fabric]
+) {
   isolation: isolate;
 }
 [data-workspace-area="conversation"]:has(> [data-theme-background-layer])
@@ -2908,6 +2912,24 @@ code {
     color-mix(in srgb, var(--background) 86%, transparent) 66%,
     var(--background) 82%
   );
+}
+/* Same z-index as the layer and later in the DOM, so it paints over the layer. The canvas has one
+   pixel per 3 CSS px cell; a theme recolors it with --theme-background-fabric-ink. */
+[data-theme-background-fabric] {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  image-rendering: pixelated;
+  opacity: 0.2;
+  mix-blend-mode: multiply;
+}
+.dark [data-theme-background-fabric] {
+  opacity: 0.25;
+  mix-blend-mode: screen;
 }
 .dark [data-theme-background-fade] {
   background: linear-gradient(

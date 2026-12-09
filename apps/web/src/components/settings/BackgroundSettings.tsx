@@ -12,6 +12,7 @@ import {
   type ThemeBackgroundSettings,
 } from "../../themeBackgroundSettings";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Switch } from "../ui/switch";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
@@ -21,7 +22,7 @@ const LAYER_LABELS: Record<ThemeBackgroundLayer, string | Msg> = {
   dither: msg({ context: "background layer" })`Dithered`,
 };
 
-type SliderKey = Exclude<keyof ThemeBackgroundSettings, "layer">;
+type SliderKey = Exclude<keyof ThemeBackgroundSettings, "layer" | "fabric">;
 
 function SliderRow({
   id,
@@ -202,6 +203,25 @@ export function BackgroundSection() {
           />
         </>
       )}
+      <SettingsRow
+        {...searchableSetting("theme-background-fabric")}
+        description={gt`Animate a slow, dithered pattern over the background, in a color a theme can set. It pauses while the window is hidden, and holds a still frame when your system asks to reduce motion.`}
+        resetAction={
+          background.fabric !== DEFAULT_THEME_BACKGROUND_SETTINGS.fabric ? (
+            <SettingResetButton
+              ariaLabel={gt`Reset animated dither to default`}
+              onClick={() => update({ fabric: DEFAULT_THEME_BACKGROUND_SETTINGS.fabric })}
+            />
+          ) : null
+        }
+        control={
+          <Switch
+            checked={background.fabric}
+            onCheckedChange={(checked) => update({ fabric: Boolean(checked) })}
+            aria-label={gt`Animated dither`}
+          />
+        }
+      />
     </SettingsSection>
   );
 }

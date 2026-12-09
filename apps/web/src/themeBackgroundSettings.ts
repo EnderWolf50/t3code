@@ -24,6 +24,7 @@ const FIELD_SCHEMAS = {
   overlay: percent(100),
   fade: percent(100),
   composerOpacity: percent(100),
+  fabric: Schema.Boolean,
 } as const;
 
 export type ThemeBackgroundSettings = {
@@ -34,6 +35,8 @@ export type ThemeBackgroundSettings = {
   readonly overlay: number;
   readonly fade: number;
   readonly composerOpacity: number;
+  /** Capy's animated dither, drawn over the background whatever `layer` is. */
+  readonly fabric: boolean;
 };
 
 /**
@@ -48,6 +51,7 @@ export const DEFAULT_THEME_BACKGROUND_SETTINGS: ThemeBackgroundSettings = {
   overlay: 0,
   fade: 100,
   composerOpacity: 100,
+  fabric: false,
 };
 
 const FIELD_KEYS = Object.keys(FIELD_SCHEMAS) as (keyof ThemeBackgroundSettings)[];
@@ -60,6 +64,7 @@ const FIELD_DECODERS = {
   overlay: Schema.decodeUnknownSync(FIELD_SCHEMAS.overlay),
   fade: Schema.decodeUnknownSync(FIELD_SCHEMAS.fade),
   composerOpacity: Schema.decodeUnknownSync(FIELD_SCHEMAS.composerOpacity),
+  fabric: Schema.decodeUnknownSync(FIELD_SCHEMAS.fabric),
 } satisfies { readonly [K in keyof ThemeBackgroundSettings]: (input: unknown) => unknown };
 
 function decodeField<K extends keyof ThemeBackgroundSettings>(
