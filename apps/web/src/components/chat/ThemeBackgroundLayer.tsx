@@ -1,8 +1,8 @@
 import { useSyncExternalStore, type CSSProperties } from "react";
 
-import { useClientSettings } from "../../hooks/useSettings";
 import { getThemeBackgroundUrl, subscribeThemeBackgroundUrl } from "../../themeBackground";
 import { startDitherCanvas } from "../../themeBackgroundDither";
+import { useThemeBackgroundSettings } from "../../themeBackgroundSettings";
 
 const PLAIN_IMAGE = "var(--theme-background-image) center / cover no-repeat";
 
@@ -28,7 +28,7 @@ function DitherCanvas({ url }: { url: string }) {
  */
 export function ThemeBackgroundLayer() {
   const url = useSyncExternalStore(subscribeThemeBackgroundUrl, getThemeBackgroundUrl, () => null);
-  const settings = useClientSettings((current) => current.themeBackground);
+  const settings = useThemeBackgroundSettings();
   if (settings.layer === "off" || url === null) return null;
   const filters = [
     settings.brightness === 100 ? null : `brightness(${settings.brightness}%)`,

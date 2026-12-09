@@ -41,6 +41,7 @@ import {
 import { startDefaultThemeAdoption } from "./hooks/useDefaultTheme";
 import { startEnvironmentThemeRepaint } from "./hooks/useEnvironmentTheme";
 import { startThemeBackground } from "./themeBackground";
+import { watchThemeBackgroundSettings } from "./themeBackgroundSettings";
 import { readLocalStorageValue, subscribeLocalStorageKey } from "./hooks/useLocalStorage";
 import { startHostEnvironmentLookup } from "./state/primaryEnvironment";
 import {
@@ -70,6 +71,14 @@ import { installCommandPaletteCommands } from "./shortcuts/commandPaletteCommand
 import { registerOpenFavoriteEditorCommand } from "./components/chat/OpenInPickerShortcut";
 import { environmentThreadShells, threadEnvironment } from "./state/threads";
 import { resolveActiveThreadRouteRef, resolveThreadRouteTarget } from "./threadRoutes";
+
+/** The composer opacity the background layer asks for, as a variable index.css reads. */
+function startThemeBackgroundAppearance(): void {
+  const root = document.documentElement;
+  watchThemeBackgroundSettings((settings) => {
+    root.style.setProperty("--theme-background-composer-opacity", `${settings.composerOpacity}%`);
+  });
+}
 
 /** Writes appearance settings onto the document, touching only the groups that changed. */
 function startClientAppearance(): void {
@@ -106,12 +115,6 @@ function startClientAppearance(): void {
       } else {
         root.style.removeProperty("--glass-blur");
       }
-    }
-    if (previous?.themeBackground.composerOpacity !== settings.themeBackground.composerOpacity) {
-      root.style.setProperty(
-        "--theme-background-composer-opacity",
-        `${settings.themeBackground.composerOpacity}%`,
-      );
     }
     if (
       previous?.fontFamilySans !== settings.fontFamilySans ||
@@ -283,6 +286,7 @@ export function startAppServices(): AppRouter {
   guardDomAgainstPageTranslation();
 
   startClientAppearance();
+  startThemeBackgroundAppearance();
   startI18n();
   startDocumentTitle(router);
   startHostEnvironmentLookup();

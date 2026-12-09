@@ -209,25 +209,6 @@ function enqueueClientSettingsPersistence<A>(work: () => Promise<A>): Promise<A>
   return result;
 }
 
-function applyClientSettingsPatch(current: ClientSettings, patch: ClientSettingsPatch) {
-  const { themeBackground, ...rest } = patch;
-  return {
-    ...current,
-    ...rest,
-    themeBackground: { ...current.themeBackground, ...themeBackground },
-  };
-}
-
-function isClientSettingsPatchApplied(current: ClientSettings, patch: ClientSettingsPatch) {
-  const { themeBackground = {}, ...rest } = patch;
-  return (
-    Object.entries(rest).every(([key, value]) => current[key as keyof ClientSettings] === value) &&
-    Object.entries(themeBackground).every(
-      ([key, value]) => current.themeBackground[key as keyof typeof themeBackground] === value,
-    )
-  );
-}
-
 export function persistClientSettingsPatch(
   patch: ClientSettingsPatch,
   persist: (settings: ClientSettings) => Promise<void> = defaultClientSettingsPersistence,
@@ -238,7 +219,7 @@ export function persistClientSettingsPatch(
   if (deferPatch) {
     deferredClientSettingsPatchCount += 1;
   } else {
-    replaceClientSettingsSnapshot(applyClientSettingsPatch(getClientSettingsSnapshot(), patch));
+    replaceClientSettingsSnapshot({ ...getClientSettingsSnapshot(), ...patch });
   }
   return enqueueClientSettingsPersistence(async () => {
     if (deferPatch) {
@@ -252,8 +233,10 @@ export function persistClientSettingsPatch(
     }
     // Also reapplies an optimistic patch that a refresh from another tab replaced.
     const current = getClientSettingsSnapshot();
-    if (!isClientSettingsPatchApplied(current, patch)) {
-      replaceClientSettingsSnapshot(applyClientSettingsPatch(current, patch));
+    if (
+      !Object.entries(patch).every(([key, value]) => current[key as keyof ClientSettings] === value)
+    ) {
+      replaceClientSettingsSnapshot({ ...current, ...patch });
     }
     await persist(getClientSettingsSnapshot());
   }).catch((error) => {

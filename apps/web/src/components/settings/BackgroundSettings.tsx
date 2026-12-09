@@ -1,18 +1,19 @@
 import { useSyncExternalStore, type CSSProperties } from "react";
-import {
-  DEFAULT_UNIFIED_SETTINGS,
-  MAX_THEME_BACKGROUND_BLUR,
-  MAX_THEME_BACKGROUND_BRIGHTNESS,
-  type ThemeBackgroundLayer,
-  type ThemeBackgroundSettings,
-} from "@t3tools/contracts/settings";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
 
 import { getThemeBackgroundUrl, subscribeThemeBackgroundUrl } from "../../themeBackground";
+import {
+  DEFAULT_THEME_BACKGROUND_SETTINGS,
+  MAX_THEME_BACKGROUND_BLUR,
+  MAX_THEME_BACKGROUND_BRIGHTNESS,
+  updateThemeBackgroundSettings,
+  useThemeBackgroundSettings,
+  type ThemeBackgroundLayer,
+  type ThemeBackgroundSettings,
+} from "../../themeBackgroundSettings";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
-import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 
 const LAYER_LABELS: Record<ThemeBackgroundLayer, string | Msg> = {
   off: msg({ context: "background layer" })`Off`,
@@ -41,7 +42,7 @@ function SliderRow({
   value: number;
   onChange: (key: SliderKey, value: number) => void;
 }) {
-  const fallback = DEFAULT_UNIFIED_SETTINGS.themeBackground[id];
+  const fallback = DEFAULT_THEME_BACKGROUND_SETTINGS[id];
   const ratio = value / max;
   const inputId = `theme-background-${id}`;
   return (
@@ -93,13 +94,10 @@ export function BackgroundSection() {
   const gt = useGT();
   const m = useMessages();
   const searchableSetting = useSearchableSetting();
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
   const hasImage =
     useSyncExternalStore(subscribeThemeBackgroundUrl, getThemeBackgroundUrl, () => null) !== null;
-  const background = settings.themeBackground;
-  const update = (patch: Partial<ThemeBackgroundSettings>) =>
-    updateSettings({ themeBackground: patch });
+  const background = useThemeBackgroundSettings();
+  const update = updateThemeBackgroundSettings;
   const onSliderChange = (key: SliderKey, value: number) => update({ [key]: value });
 
   return (
@@ -112,10 +110,10 @@ export function BackgroundSection() {
             : gt`Only themes that publish a background image use this. The current theme has none.`
         }
         resetAction={
-          background.layer !== DEFAULT_UNIFIED_SETTINGS.themeBackground.layer ? (
+          background.layer !== DEFAULT_THEME_BACKGROUND_SETTINGS.layer ? (
             <SettingResetButton
               ariaLabel={gt`Reset background layer to default`}
-              onClick={() => update({ layer: DEFAULT_UNIFIED_SETTINGS.themeBackground.layer })}
+              onClick={() => update({ layer: DEFAULT_THEME_BACKGROUND_SETTINGS.layer })}
             />
           ) : null
         }

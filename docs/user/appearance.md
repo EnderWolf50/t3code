@@ -94,10 +94,14 @@ Delete the image file to remove it.
 
 #### Background layer
 
-To show a theme's background image without writing CSS, open **Settings → Appearance → Background image** (web and desktop, per device) and set **Background layer** to **Image** or **Dithered**. The layer covers whatever the theme's CSS paints under the conversation, so leave it **Off** to keep the theme's own look. Mobile does not show background images.
+To show a theme's background image without writing CSS, open **Settings → Appearance → Background image** and set **Background layer** to **Image** or **Dithered**. The layer covers whatever the theme's CSS paints under the conversation, so leave it **Off** to keep the theme's own look. Mobile does not show background images.
 
 - **Dithered** redraws the image as a pixel-art ordered dither, recomputed whenever the window, zoom, or display changes, so it stays crisp at any size.
 - **Brightness**, **Blur**, and **Image opacity** adjust the image; **Overlay** covers it with the theme's background color, and **Bottom fade** fades it out toward the composer.
 - **Composer opacity** replaces **Glass opacity** for the composer while the layer is on.
 
 Theme CSS can style the layer through `[data-theme-background-layer]` (its value is `image` or `dither`) and the image inside it through `[data-theme-background-image]`.
+
+These settings are per device. They live in this frontend's browser storage, not in your synced client settings or on a server, so each device and each frontend origin keeps its own values and **Restore defaults** clears them. They survive restarts and frontend reloads, and open windows follow a change right away.
+
+To use this on the official desktop app, load a build of this fork with **View → Use Custom Frontend…**. Run `vp build` in `apps/web`, choose **View → Use Custom Frontend…**, paste the absolute path of `apps/web/dist` (the folder that holds `index.html`) or choose **Browse…**, and choose **Trust and Use**. The official app keeps its own server and desktop shell, and the background settings stay in the frontend, so the official app never drops them. See [Custom frontends on desktop](./custom-frontends.md) for rebuilding after an update and for switching back.
