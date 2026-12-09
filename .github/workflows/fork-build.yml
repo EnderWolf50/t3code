@@ -1,14 +1,19 @@
 name: Fork build
 
-# Daily: rebase the feature branch onto upstream main (locally, never pushed),
-# build the Windows x64 installer from the result, and publish it as a nightly
-# release of this fork, which installs of the fork build update from.
+# Daily: rebase the feature branch onto the newest upstream desktop nightly tag
+# (locally, never pushed), build only the web app from the result, and publish
+# it as a zip for the official desktop app's View > Use Custom Frontend.
 # See README.md on this branch.
 
 on:
   schedule:
     - cron: "17 1 * * *"
   workflow_dispatch:
+    inputs:
+      force:
+        description: Build even when a release already exists for this upstream tag and feature commit
+        type: boolean
+        default: false
 
 concurrency:
   group: fork-build
@@ -27,16 +32,17 @@ defaults:
 
 jobs:
   prepare:
-    name: Rebase onto upstream main
+    name: Rebase onto the newest upstream nightly tag
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
       build: ${{ steps.prepare.outputs.build }}
-      version: ${{ steps.prepare.outputs.version }}
+      upstream_tag: ${{ steps.prepare.outputs.upstream_tag }}
       upstream_sha: ${{ steps.prepare.outputs.upstream_sha }}
       feature_sha: ${{ steps.prepare.outputs.feature_sha }}
       rebased_sha: ${{ steps.prepare.outputs.rebased_sha }}
       marker: ${{ steps.prepare.outputs.marker }}
+      release_tag: ${{ steps.prepare.outputs.release_tag }}
     steps:
       - name: Checkout automation scripts
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -47,6 +53,7 @@ jobs:
         name: Rebase or skip
         env:
           GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force }}
         run: bash .github/scripts/prepare-fork-build.sh
 
       - name: Upload rebased source
@@ -58,20 +65,12 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Builds the Windows installer on Linux, as upstream's release workflow does:
-  # its payload checks (scripts/build-desktop-artifact.ts) expect that host, and
-  # a Windows-host build exceeds their file limit. The Linux CLI archive built
-  # here is the Windows app's WSL backend runtime. The verify job runs the
-  # packaged Windows binaries this host cannot.
   build:
-    name: Build installer on Linux
+    name: Build web app
     needs: prepare
     if: needs.prepare.outputs.build == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    env:
-      VERSION: ${{ needs.prepare.outputs.version }}
-      T3CODE_TELEMETRY_CHANNEL: dev
+    timeout-minutes: 30
     steps:
       - name: Download rebased source
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -92,183 +91,50 @@ jobs:
           git -c checkout.workers=0 checkout -q --detach FETCH_HEAD
           git log --oneline -2
 
-      # The same public identifiers official builds carry; .env.example names them.
-      - name: Use the public T3 Connect config
-        run: grep -E '^T3CODE_(CLERK_PUBLISHABLE_KEY|CLERK_JWT_TEMPLATE|CLERK_CLI_OAUTH_CLIENT_ID|RELAY_URL)=' .env.example >> "$GITHUB_ENV"
-
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+          install-args: --filter=@t3tools/web...
 
-      - name: Align package versions to the build version
-        run: node scripts/update-release-package-versions.ts "$VERSION"
-
-      - name: Build JS bundle
-        run: vp run build:desktop:bundle
-
-      - name: Apply web client branding
-        run: node scripts/apply-web-brand-assets.ts nightly apps/server/dist/client
-
-      - name: Build resource monitor
-        run: cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target x86_64-unknown-linux-gnu
-
-      - name: Build CLI single-executable
-        run: node apps/server/scripts/cli.ts build-exe --verbose
-
-      - name: Build CLI archive
+      # The desktop app supplies the backend address, so these stay unset.
+      - name: Build web app
+        working-directory: apps/web
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/cli-resource-monitor/linux-x64"
-          cp native/resource-monitor/target/x86_64-unknown-linux-gnu/release/t3-resource-monitor "$RUNNER_TEMP/cli-resource-monitor/linux-x64/"
-          command -v patchelf || { sudo apt-get update && sudo apt-get install -y patchelf; }
-          node scripts/build-cli-archive.ts \
-            --platform linux --arch x64 --version "$VERSION" \
-            --resource-monitor-dir "$RUNNER_TEMP/cli-resource-monitor" \
-            --output-dir release-cli
+          if [[ -n "${VITE_HTTP_URL:-}" || -n "${VITE_WS_URL:-}" ]]; then
+            echo "::error::VITE_HTTP_URL and VITE_WS_URL must stay unset for a custom frontend."
+            exit 1
+          fi
+          vp build
+          test -f dist/index.html
 
-      - name: Smoke-test CLI archive
-        run: node scripts/smoke-cli-archive.ts --archive release-cli/* --expect-version "$VERSION"
+      - name: Zip the build
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          (cd apps/web/dist && zip -qr -X "$GITHUB_WORKSPACE/out/t3code-web.zip" .)
+          (cd out && sha256sum t3code-web.zip > SHA256SUMS)
+          unzip -Z1 out/t3code-web.zip | grep -qx 'index.html' || {
+            echo "::error::index.html is not at the zip root."
+            exit 1
+          }
+          ls -l out
+          cat out/SHA256SUMS
 
-      - name: Upload CLI archive
+      - name: Upload web build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: cli-linux-x64
-          path: release-cli/*
+          name: web-build
+          path: out/*
           if-no-files-found: error
           compression-level: 0
 
-      - name: Install cargo-xwin
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
-        with:
-          tool: cargo-xwin@0.23.1
-
-      - name: Build Windows resource monitor
-        run: |
-          rustup target add x86_64-pc-windows-msvc
-          cargo xwin build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target x86_64-pc-windows-msvc
-
-      # Unsigned: the fork has no code-signing certificate.
-      - name: Build Windows installer
-        env:
-          # Bakes this fork into app-update.yml, so installs update from its releases.
-          T3CODE_DESKTOP_UPDATE_REPOSITORY: ${{ github.repository }}
-          T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: "true"
-        run: |
-          set -euo pipefail
-          vp run dist:desktop:win --arch x64 --build-version "$VERSION" --skip-build --keep-stage \
-            --wsl-runtime "$(ls "$GITHUB_WORKSPACE"/release-cli/t3-*-linux-x64.tar.gz)" --verbose
-
-      # builder-debug.yml is electron-builder's config dump, not an update feed.
-      - name: Collect release assets
-        run: |
-          set -euo pipefail
-          mkdir -p release-publish
-          cp release/*.exe release/*.blockmap release-publish/
-          for manifest in release/*.yml; do
-            [[ "$manifest" == */builder-debug.yml ]] || cp "$manifest" release-publish/
-          done
-          ls -l release-publish
-
-      - name: Upload installer
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: desktop-win-x64
-          path: release-publish/*
-          if-no-files-found: error
-          compression-level: 0
-
-      # Same as upstream's release-desktop.yml: the verify job needs no install.
-      - name: Stage verification inputs
-        run: |
-          set -euo pipefail
-          mkdir -p verify
-          unpacked=$(ls -d "${TMPDIR:-/tmp}"/t3code-desktop-win-stage-*/app/dist/win-unpacked)
-          tar -C "$(dirname "$unpacked")" -cf verify/unpacked.tar win-unpacked
-          esbuild=scripts/node_modules/.bin/esbuild
-          banner="import{createRequire as __cr}from'node:module';const require=__cr(import.meta.url);"
-          "$esbuild" scripts/verify-windows-desktop-artifact.ts --bundle --platform=node --format=esm \
-            --target=node24 --define:import.meta.main=false --banner:js="$banner" \
-            --outfile=verify/verify-windows-desktop-artifact.mjs
-
-      - name: Upload verification inputs
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: verify-win-x64
-          path: verify/*
-          if-no-files-found: error
-          retention-days: 1
-          compression-level: 1
-
-  verify:
-    name: Verify on Windows
-    needs: [prepare, build]
-    runs-on: windows-latest
-    timeout-minutes: 15
-    env:
-      VERSION: ${{ needs.prepare.outputs.version }}
-    steps:
-      - name: Download verification inputs
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: verify-win-x64
-          path: verify
-
-      - name: Verify packaged natives
-        run: |
-          set -euo pipefail
-          tar -C verify -xf verify/unpacked.tar
-          node verify/verify-windows-desktop-artifact.mjs \
-            --app-dir "$(cygpath -w "$PWD/verify/win-unpacked")" \
-            --arch x64 --build-version "$VERSION" --verbose
-
-      # Copied from upstream's release-desktop.yml: cargo-xwin links this binary
-      # on Linux, and nothing else runs it before users do.
-      - name: Smoke-test resource monitor
-        env:
-          MONITOR: verify/win-unpacked/resources/resource-monitor/t3-resource-monitor.exe
-        run: |
-          node --input-type=module <<'EOF'
-          import { spawn } from "node:child_process";
-          const monitor = spawn(process.env.MONITOR, { stdio: ["pipe", "pipe", "inherit"] });
-          monitor.stdout.setEncoding("utf8");
-          let output = "";
-          const exited = new Promise((resolve) => monitor.on("close", resolve));
-          const hello = await new Promise((resolve, reject) => {
-            monitor.on("error", reject);
-            monitor.on("close", () => reject(new Error(`Resource monitor exited before hello: ${output}`)));
-            monitor.stdout.on("data", (chunk) => {
-              output += chunk;
-              const end = output.indexOf("\n");
-              if (end !== -1) resolve(JSON.parse(output.slice(0, end)));
-            });
-          });
-          if (hello.type !== "hello" || hello.arch !== "x86_64") {
-            throw new Error(`Unexpected hello: ${JSON.stringify(hello)}`);
-          }
-          const send = (message) => monitor.stdin.write(`${JSON.stringify({ version: hello.version, ...message })}\n`);
-          send({ type: "configure", rootPid: process.pid, sampleIntervalMs: 1000 });
-          send({ type: "sampleNow", requestId: "verify" });
-          monitor.stdin.end();
-          const exitCode = await exited;
-          const sample = output
-            .split("\n")
-            .filter((line) => line.trim())
-            .map((line) => JSON.parse(line))
-            .find((message) => message.requestId === "verify");
-          if (exitCode !== 0 || sample?.type !== "snapshot" || !sample.processes.some((p) => p.pid === process.pid)) {
-            throw new Error(`Resource monitor exited ${exitCode} with: ${output}`);
-          }
-          console.log(`Resource monitor sampled ${sample.scannedProcessCount} processes.`);
-          EOF
-
-  # The patched electron-updater reads releases.atom, then the update-feed
-  # release's nightly.json pointer, then the releases API. This fork still holds
-  # upstream's tags with no releases behind them, so the pointer names the
-  # newest fork build, and fork versions sort above those tags.
+  # Two releases: web-<upstream tag>-r<run> stays as a record of each build, and
+  # web-latest keeps one download URL whose assets are replaced every build. Both
+  # are prereleases, so neither becomes the repository's "Latest" release.
   release:
     name: Publish release
-    needs: [prepare, build, verify]
+    needs: [prepare, build]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -276,56 +142,72 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      VERSION: ${{ needs.prepare.outputs.version }}
+      UPSTREAM_TAG: ${{ needs.prepare.outputs.upstream_tag }}
       UPSTREAM_SHA: ${{ needs.prepare.outputs.upstream_sha }}
       FEATURE_SHA: ${{ needs.prepare.outputs.feature_sha }}
       REBASED_SHA: ${{ needs.prepare.outputs.rebased_sha }}
       MARKER: ${{ needs.prepare.outputs.marker }}
+      RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
     steps:
-      - name: Download build outputs
+      - name: Download web build
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: "{desktop-win-x64,cli-linux-x64}"
-          merge-multiple: true
+          name: web-build
           path: assets
 
-      - name: Publish release and point the update feed at it
+      - name: Publish releases
         run: |
           set -euo pipefail
-          tag="v$VERSION"
-          notes="$RUNNER_TEMP/notes.md"
+          tag="$RELEASE_TAG"
+          # A re-run of the same run number must not collide with its first attempt's tag.
+          if ((GITHUB_RUN_ATTEMPT > 1)); then tag="$tag-$GITHUB_RUN_ATTEMPT"; fi
+          short="${FEATURE_SHA:0:10}"
+          body="$RUNNER_TEMP/notes.md"
           cd assets
-          sha256sum t3-*.tar.gz > SHA256SUMS
-          cat > "$notes" <<EOF
-          Fork build: \`$FEATURE_BRANCH\` rebased onto $UPSTREAM_REPO main. Windows x64 only, unsigned.
 
-          - Upstream main: $UPSTREAM_REPO@$UPSTREAM_SHA
-          - \`$FEATURE_BRANCH\`: $GH_REPO@$FEATURE_SHA
+          write_notes() {
+            cat > "$body" <<EOF
+          Web frontend for the official T3 Code desktop app (View > Use Custom Frontend...), not an installer.
+
+          - Upstream tag: \`$UPSTREAM_TAG\` ($UPSTREAM_REPO@$UPSTREAM_SHA)
+          - \`$FEATURE_BRANCH\`: $GH_REPO@$FEATURE_SHA, rebased onto that tag
           - Rebased commit that was built (not pushed): \`$REBASED_SHA\`
 
-          The tag marks the automation commit that built this, not the source.
+          Extract \`t3code-web.zip\` to a folder, then choose that folder in View > Use Custom Frontend... Use it with a desktop app on \`$UPSTREAM_TAG\`.
 
-          $MARKER
+          The release tag marks the automation commit that built this, not the source.
+
+          $1
           EOF
-          # GITHUB_TOKEN may not tag a commit whose workflow files differ from
-          # the default branch's (403), so the tag goes on this workflow's commit.
-          # A draft until every asset is attached, so no updater sees a half-uploaded release.
-          gh release create "$tag" --draft --prerelease --target "$GITHUB_SHA" \
-            --title "T3 Code Nightly $VERSION (fork)" --notes-file "$notes" \
-            ./*.exe ./*.blockmap ./*.yml ./t3-*.tar.gz SHA256SUMS
-          gh release edit "$tag" --draft=false --prerelease --latest=false
+          }
 
-          gh api "repos/$GH_REPO/releases/tags/$tag" --jq '{tag_name, name, body}' > "$RUNNER_TEMP/nightly.json"
-          gh release view update-feed > /dev/null 2>&1 ||
-            gh release create update-feed --prerelease --latest=false --title "Update feed" \
-              --notes "The desktop updater reads nightly.json here to find the newest fork build. Do not delete this release."
-          gh release upload update-feed "$RUNNER_TEMP/nightly.json" --clobber
-          gh release edit update-feed --draft=false --prerelease --latest=false
+          # GITHUB_TOKEN may not tag a commit whose workflow files differ from
+          # the default branch's (403), so the tags go on this workflow's commit.
+          # A draft until every asset is attached.
+          write_notes "$MARKER"
+          gh release create "$tag" --draft --prerelease --target "$GITHUB_SHA" \
+            --title "Web $UPSTREAM_TAG + $short" --notes-file "$body" \
+            t3code-web.zip SHA256SUMS
+
+          # web-latest carries no marker: the skip check reads per-build releases only.
+          write_notes "Moving copy of \`$tag\`."
+          if gh release view web-latest > /dev/null 2>&1; then
+            gh release upload web-latest --clobber t3code-web.zip SHA256SUMS
+            gh release edit web-latest --prerelease --latest=false \
+              --title "Web latest ($UPSTREAM_TAG + $short)" --notes-file "$body"
+          else
+            gh release create web-latest --prerelease --latest=false --target "$GITHUB_SHA" \
+              --title "Web latest ($UPSTREAM_TAG + $short)" --notes-file "$body" \
+              t3code-web.zip SHA256SUMS
+          fi
+
+          gh release edit "$tag" --draft=false --prerelease --latest=false
 
           {
             echo "## Published $tag"
             echo
-            echo "$GITHUB_SERVER_URL/$GH_REPO/releases/tag/$tag"
+            echo "- $GITHUB_SERVER_URL/$GH_REPO/releases/tag/$tag"
+            echo "- Stable download: $GITHUB_SERVER_URL/$GH_REPO/releases/download/web-latest/t3code-web.zip"
             echo
             echo '| Asset | Bytes |'
             echo '| --- | ---: |'

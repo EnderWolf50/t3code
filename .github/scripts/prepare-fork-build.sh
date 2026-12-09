@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# Decides whether the fork needs a new build. When it does, rebases the feature
-# branch onto upstream main locally (nothing is pushed) and bundles the rebased
-# commits for the build jobs. Writes GitHub step outputs and the job summary.
+# Decides whether the fork needs a new web build. Finds the newest upstream
+# desktop nightly tag, and when this fork has no release for that tag plus the
+# current feature-branch commit (or FORCE=true), rebases the feature branch onto
+# the tag locally (nothing is pushed) and bundles the rebased commits for the
+# build job. Writes GitHub step outputs and the job summary.
 set -euo pipefail
 
 : "${UPSTREAM_REPO:?}" "${FEATURE_BRANCH:?}" "${GITHUB_REPOSITORY:?}" "${GITHUB_RUN_NUMBER:?}"
+force="${FORCE:-false}"
 out="${GITHUB_OUTPUT:-/dev/stdout}"
 summary="${GITHUB_STEP_SUMMARY:-/dev/stderr}"
 work="${WORK_DIR:-${RUNNER_TEMP:-/tmp}/fork-build}"
@@ -13,31 +16,25 @@ script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 upstream_url="https://github.com/$UPSTREAM_REPO"
 fork_url="https://github.com/$GITHUB_REPOSITORY"
 
-upstream_sha=$(git ls-remote "$upstream_url.git" refs/heads/main | cut -f1)
 feature_sha=$(git ls-remote "$fork_url.git" "refs/heads/$FEATURE_BRANCH" | cut -f1)
-if [[ -z "$upstream_sha" || -z "$feature_sha" ]]; then
-  echo "::error::Could not resolve $UPSTREAM_REPO main or $GITHUB_REPOSITORY $FEATURE_BRANCH."
+if [[ -z "$feature_sha" ]]; then
+  echo "::error::Could not resolve $GITHUB_REPOSITORY $FEATURE_BRANCH."
   exit 1
 fi
-marker="<!-- fork-build upstream=$upstream_sha feature=$feature_sha -->"
-{
-  echo "upstream_sha=$upstream_sha"
-  echo "feature_sha=$feature_sha"
-  echo "marker=$marker"
-} >> "$out"
 
-# Every published fork build carries a marker naming the two commits it was built from.
-last_marker=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" \
-  --jq '[.[] | select(.draft | not) | .body // "" | select(contains("<!-- fork-build "))][0] // ""' |
-  grep -o '<!-- fork-build [^>]*-->' || true)
-if [[ "$last_marker" == "$marker" ]]; then
-  echo "build=false" >> "$out"
-  {
-    echo "## Nothing new"
-    echo
-    echo "Upstream main (\`${upstream_sha:0:10}\`) and \`$FEATURE_BRANCH\` (\`${feature_sha:0:10}\`) match the last published fork build, so this run builds nothing."
-  } >> "$summary"
-  exit 0
+# Desktop nightly tags are v<x.y.z>-nightly.<date>.<run>. Mobile and legacy
+# tags (mobile-*, nightly-v*, android-nightly) do not match. The 40 highest
+# versions are candidates; the newest by creation date among them is the tag
+# the official nightly app was built from.
+mapfile -t candidates < <(
+  git ls-remote --tags --refs "$upstream_url.git" 'refs/tags/v*-nightly.*' |
+    cut -f2 | sed 's#^refs/tags/##' |
+    grep -E '^v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+$' |
+    sort -V | tail -n 40
+)
+if ((${#candidates[@]} == 0)); then
+  echo "::error::No v*-nightly.* tag found in $UPSTREAM_REPO."
+  exit 1
 fi
 
 rm -rf "$work"
@@ -48,7 +45,43 @@ git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 git config core.longpaths true
 git config merge.json-keys.driver "node '$script_dir/merge-json-keys.mjs' %O %A %B"
 echo "apps/*/src/i18n/translations/*.json merge=json-keys" > .git/info/attributes
-git fetch -q --filter=blob:none --no-tags "$upstream_url.git" "$upstream_sha"
+
+refspecs=()
+for tag in "${candidates[@]}"; do refspecs+=("+refs/tags/$tag:refs/tags/$tag"); done
+git fetch -q --filter=blob:none --no-tags "$upstream_url.git" "${refspecs[@]}"
+# creatordate is the tagger date of an annotated tag, else the commit date.
+upstream_tag=$(git for-each-ref --sort=-creatordate --count=1 --format='%(refname:strip=2)' refs/tags)
+upstream_sha=$(git rev-parse "refs/tags/$upstream_tag^{commit}")
+tag_date=$(git for-each-ref --format='%(creatordate:iso-strict)' "refs/tags/$upstream_tag")
+
+marker="<!-- fork-web-build upstream=$upstream_tag feature=$feature_sha -->"
+release_tag="web-$upstream_tag-r$GITHUB_RUN_NUMBER"
+{
+  echo "upstream_tag=$upstream_tag"
+  echo "upstream_sha=$upstream_sha"
+  echo "feature_sha=$feature_sha"
+  echo "marker=$marker"
+  echo "release_tag=$release_tag"
+} >> "$out"
+
+# Every published per-build release carries a marker naming the upstream tag
+# and the feature commit it was built from. web-latest is a moving copy.
+already=false
+if gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+  --jq '.[] | select((.draft | not) and .tag_name != "web-latest") | .body // ""' |
+  grep -F -- "$marker" > /dev/null; then
+  already=true
+fi
+if [[ "$already" == true && "$force" != true ]]; then
+  echo "build=false" >> "$out"
+  {
+    echo "## Nothing new"
+    echo
+    echo "Newest upstream nightly is \`$upstream_tag\` and \`$FEATURE_BRANCH\` is at \`${feature_sha:0:10}\`; a release for that pair exists, so this run builds nothing. Run the workflow with \`force\` to build anyway."
+  } >> "$summary"
+  exit 0
+fi
+
 git fetch -q --filter=blob:none --no-tags "$fork_url.git" "$feature_sha"
 base_sha=$(git merge-base "$feature_sha" "$upstream_sha")
 upstream_new=$(git rev-list --count "$base_sha..$upstream_sha")
@@ -65,7 +98,7 @@ if ! git rebase -q "$upstream_sha" > rebase.log 2>&1; then
   {
     echo "## Rebase conflict"
     echo
-    echo "\`$FEATURE_BRANCH\` (\`${feature_sha:0:10}\`, $feature_count commits) does not rebase onto $UPSTREAM_REPO main (\`${upstream_sha:0:10}\`)."
+    echo "\`$FEATURE_BRANCH\` (\`${feature_sha:0:10}\`, $feature_count commits) does not rebase onto $UPSTREAM_REPO \`$upstream_tag\` (\`${upstream_sha:0:10}\`)."
     echo
     echo "Stopped at feature commit: \`$stopped\`"
     echo
@@ -75,10 +108,10 @@ if ! git rebase -q "$upstream_sha" > rebase.log 2>&1; then
     echo
     echo "Upstream commits since the branch's base: \`${base_sha:0:10}..${upstream_sha:0:10}\` ($upstream_new commits, [compare]($compare_url))."
     echo
-    echo "Rebase \`$FEATURE_BRANCH\` onto upstream main locally, resolve these files, and push it. The next run builds it."
+    echo "Rebase \`$FEATURE_BRANCH\` onto \`$upstream_tag\` locally, resolve these files, and push it. The next run builds it."
   } >> "$summary"
   git rebase --abort || true
-  echo "::error::$FEATURE_BRANCH conflicts with $UPSTREAM_REPO main in: $(echo $conflicts)"
+  echo "::error::$FEATURE_BRANCH conflicts with $UPSTREAM_REPO $upstream_tag in: $(echo $conflicts)"
   exit 1
 fi
 
@@ -89,22 +122,16 @@ git diff --stat "$upstream_sha" HEAD
 mkdir -p "$(dirname "$bundle")"
 git bundle create -q "$bundle" fork-build "^$upstream_sha"
 
-desktop_version=$(git show HEAD:apps/desktop/package.json | jq -r .version)
-IFS=. read -r major minor patch <<< "${desktop_version%%[-+]*}"
-# Upstream nightlies are <next patch>-nightly.<date>.<run>. A fork run number
-# offset by 100000 sorts above any upstream nightly of the same day.
-version="$major.$minor.$((patch + 1))-nightly.$(date -u +%Y%m%d).$((100000 + GITHUB_RUN_NUMBER))"
-
 {
   echo "build=true"
   echo "base_sha=$base_sha"
   echo "rebased_sha=$rebased_sha"
-  echo "version=$version"
 } >> "$out"
 {
-  echo "## Building $version"
+  echo "## Building the web app for $upstream_tag"
   echo
-  echo "- Upstream main: [\`${upstream_sha:0:10}\`]($upstream_url/commit/$upstream_sha), $upstream_new commits past the branch's base \`${base_sha:0:10}\` ([compare]($compare_url))"
+  echo "- Upstream tag: [\`$upstream_tag\`]($upstream_url/commit/$upstream_sha) (\`${upstream_sha:0:10}\`, created $tag_date), $upstream_new commits past the branch's base \`${base_sha:0:10}\` ([compare]($compare_url))"
   echo "- \`$FEATURE_BRANCH\`: [\`${feature_sha:0:10}\`]($fork_url/commit/$feature_sha), $feature_count commits"
   echo "- Rebased commit (built, not pushed): \`${rebased_sha:0:10}\`"
+  echo "- Release tag: \`$release_tag\`$([[ "$already" == true ]] && echo " (forced; a release for this pair already exists)")"
 } >> "$summary"
