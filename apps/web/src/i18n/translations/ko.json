@@ -21922,7 +21922,6 @@
   "cda92b0821f1ec0d": "Reset background fade to default",
   "71252e1f31d554f4": "Composer opacity",
   "5551f0b9ecc6935f": "Reset composer opacity to default",
-  "96cf3829da97d3ff": "Animate a slow, dithered pattern over the background, in a color a theme can set. It pauses while the window is hidden, and holds a still frame when your system asks to reduce motion.",
   "30a4a04fa829a687": "Reset animated dither to default",
   "8a97c1997d32a143": "Animated dither",
   "db29929caf75423d": "fabric animated dither pattern texture noise background motion",
@@ -21938,8 +21937,6 @@
   "48f65d9a2a8c32b8": "Choose image",
   "9ba594340545616f": "Remove your background image",
   "795f6b613f378165": "Remove",
-  "4d98230130d62628": "Draw the background image under the conversation, optionally dithered. Off leaves it to the theme's CSS.",
-  "a0a8bbf0f8fabe76": "Draw a background image under the conversation. Choose your own image below; the current theme has none.",
   "2f1627bfd4a2cda0": "Your background image",
   "2c202aeecab52bb2": "custom own background image wallpaper picture photo upload choose file",
   "96b5e5698ff6e9eb": "Dither color",
@@ -21970,5 +21967,8 @@
   "c0ddfd8c6eee084f": "How strongly the pattern shows; 100% is Capy's.",
   "6e00dc81b09a7f98": "Reset animated dither strength to default",
   "a8bf65c59e39c1ea": "theme background image wallpaper dither brightness blur opacity overlay fade composer cell size color steps",
-  "f399fa95c43103df": "dither speed pattern size dot size coverage strength color ink"
+  "f399fa95c43103df": "dither speed pattern size dot size coverage strength color ink",
+  "4aaa8414de92338e": "Draw the background image on the new-thread screen, as Capy does, optionally dithered. Off leaves it to the theme's CSS.",
+  "74ecda678a8217c1": "Draw a background image on the new-thread screen, as Capy does. Choose your own image below; the current theme has none.",
+  "fcfdf4518f4cb355": "Animate a slow, dithered pattern over the new-thread screen's background, in a color a theme can set. It pauses while the window is hidden, and holds a still frame when your system asks to reduce motion."
 }

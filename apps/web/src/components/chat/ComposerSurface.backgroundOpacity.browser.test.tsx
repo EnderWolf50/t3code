@@ -9,7 +9,9 @@ function Conversation({ contextRow }: { contextRow: boolean }) {
   return (
     <div className="relative h-96">
       <div data-workspace-area="conversation" className="relative h-full bg-background">
-        <div data-theme-background-layer="image" />
+        <div data-theme-background>
+          <div data-theme-background-layer="image" />
+        </div>
       </div>
       <div data-chat-composer-overlay="true" className="absolute inset-x-0 bottom-0">
         <ComposerSurface.Shell contextRow={contextRow} data-testid="shell">

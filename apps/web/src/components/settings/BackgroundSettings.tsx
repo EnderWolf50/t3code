@@ -278,8 +278,8 @@ export function BackgroundSection() {
         {...searchableSetting("theme-background")}
         description={
           hasImage
-            ? gt`Draw the background image under the conversation, optionally dithered. Off leaves it to the theme's CSS.`
-            : gt`Draw a background image under the conversation. Choose your own image below; the current theme has none.`
+            ? gt`Draw the background image on the new-thread screen, as Capy does, optionally dithered. Off leaves it to the theme's CSS.`
+            : gt`Draw a background image on the new-thread screen, as Capy does. Choose your own image below; the current theme has none.`
         }
         resetAction={
           background.layer !== DEFAULT_THEME_BACKGROUND_SETTINGS.layer ? (
@@ -403,7 +403,7 @@ export function BackgroundSection() {
       )}
       <SettingsRow
         {...searchableSetting("theme-background-fabric")}
-        description={gt`Animate a slow, dithered pattern over the background, in a color a theme can set. It pauses while the window is hidden, and holds a still frame when your system asks to reduce motion.`}
+        description={gt`Animate a slow, dithered pattern over the new-thread screen's background, in a color a theme can set. It pauses while the window is hidden, and holds a still frame when your system asks to reduce motion.`}
         resetAction={
           background.fabric !== DEFAULT_THEME_BACKGROUND_SETTINGS.fabric ? (
             <SettingResetButton
