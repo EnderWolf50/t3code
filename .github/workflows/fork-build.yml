@@ -99,6 +99,9 @@ jobs:
       # The desktop app supplies the backend address, so these stay unset.
       - name: Build web app
         working-directory: apps/web
+        # No sourcemaps: they are half the files and size of the zip, and slow its extraction.
+        env:
+          T3CODE_WEB_SOURCEMAP: "false"
         run: |
           set -euo pipefail
           if [[ -n "${VITE_HTTP_URL:-}" || -n "${VITE_WS_URL:-}" ]]; then
@@ -107,6 +110,10 @@ jobs:
           fi
           vp build
           test -f dist/index.html
+          if find dist -name '*.map' -print -quit | grep -q .; then
+            echo "::error::The build still has sourcemaps."
+            exit 1
+          fi
 
       - name: Zip the build
         run: |
