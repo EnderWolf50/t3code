@@ -100,6 +100,8 @@ To show a theme's background image without writing CSS, open **Settings → Appe
 - **Brightness**, **Blur**, and **Image opacity** adjust the image; **Overlay** covers it with the theme's background color, and **Bottom fade** fades it out toward the composer.
 - **Composer opacity** replaces **Glass opacity** for the composer while the layer is on.
 
+To use your own image instead, choose **Choose image** in the **Your background image** row and pick a JPEG, PNG, or WebP file (up to 16 MB). The layer then draws your image in **Image** and **Dithered** mode, whether or not the current theme has an image, and choosing one while the layer is **Off** switches it to **Image**. **Remove** goes back to the theme's image. The file stays in this frontend's browser storage (IndexedDB) on this device and is never uploaded; open windows of the same frontend switch to it right away. It changes only what the app's layer draws: theme CSS still sees the theme's own image in `--theme-background-image`.
+
 Theme CSS can style the layer through `[data-theme-background-layer]` (its value is `image` or `dither`) and the image inside it through `[data-theme-background-image]`.
 
 These settings are per device. They live in this frontend's browser storage, not in your synced client settings or on a server, so each device and each frontend origin keeps its own values and **Restore defaults** clears them. They survive restarts and frontend reloads, and open windows follow a change right away.

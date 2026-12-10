@@ -1,9 +1,18 @@
-import { useSyncExternalStore, type CSSProperties } from "react";
+import { ImageIcon, XIcon } from "lucide-react";
+import { useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
 
 import { getThemeBackgroundUrl, subscribeThemeBackgroundUrl } from "../../themeBackground";
 import {
+  CUSTOM_BACKGROUND_IMAGE_TYPES,
+  clearCustomBackgroundImage,
+  setCustomBackgroundImage,
+  useCustomBackgroundImage,
+  type SetCustomBackgroundImageResult,
+} from "../../themeBackgroundCustomImage";
+import {
   DEFAULT_THEME_BACKGROUND_SETTINGS,
+  getThemeBackgroundSettings,
   MAX_THEME_BACKGROUND_BLUR,
   MAX_THEME_BACKGROUND_BRIGHTNESS,
   updateThemeBackgroundSettings,
@@ -11,6 +20,7 @@ import {
   type ThemeBackgroundLayer,
   type ThemeBackgroundSettings,
 } from "../../themeBackgroundSettings";
+import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
@@ -90,13 +100,118 @@ function SliderRow({
   );
 }
 
-/** The app's own layer for a theme's background image; see ThemeBackgroundLayer. */
+type ImageProblem = Exclude<SetCustomBackgroundImageResult, { ok: true }>["reason"];
+
+/** Chooses or removes this device's own background image, which replaces the theme's. */
+function CustomImageRow({ hasThemeImage }: { hasThemeImage: boolean }) {
+  const gt = useGT();
+  const searchableSetting = useSearchableSetting();
+  const custom = useCustomBackgroundImage();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [problem, setProblem] = useState<ImageProblem | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const problemText = (reason: ImageProblem) => {
+    switch (reason) {
+      case "type":
+        return gt`Choose a JPEG, PNG, or WebP image.`;
+      case "size":
+        return gt`The image is larger than 16 MB.`;
+      case "empty":
+        return gt`The file is empty.`;
+      case "storage":
+        return gt`Could not save the image on this device.`;
+    }
+  };
+
+  const choose = async (file: File) => {
+    setSaving(true);
+    const result = await setCustomBackgroundImage(file);
+    setSaving(false);
+    if (!result.ok) {
+      setProblem(result.reason);
+      return;
+    }
+    setProblem(null);
+    // Make the choice visible right away.
+    if (getThemeBackgroundSettings().layer === "off")
+      updateThemeBackgroundSettings({ layer: "image" });
+  };
+
+  return (
+    <SettingsRow
+      {...searchableSetting("theme-background-custom-image")}
+      description={
+        custom !== null
+          ? gt`Replaces the theme's image on this device. It stays in this browser and is never uploaded.`
+          : hasThemeImage
+            ? gt`Use your own JPEG, PNG, or WebP image (up to 16 MB) instead of the theme's, on this device only.`
+            : gt`The current theme has no image. Choose a JPEG, PNG, or WebP image (up to 16 MB) to use on this device only.`
+      }
+      status={
+        problem !== null ? (
+          <span className="block text-destructive" role="alert">
+            {problemText(problem)}
+          </span>
+        ) : custom !== null ? (
+          <span className="block break-all">{custom.name}</span>
+        ) : null
+      }
+      control={
+        <div className="flex items-center gap-2">
+          <input
+            ref={inputRef}
+            accept={CUSTOM_BACKGROUND_IMAGE_TYPES.join(",")}
+            aria-label={gt`Background image file`}
+            className="sr-only"
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              // Lets the same file be chosen again after it is removed.
+              event.currentTarget.value = "";
+              if (file !== undefined) void choose(file);
+            }}
+            tabIndex={-1}
+            type="file"
+          />
+          <Button
+            disabled={saving}
+            size="sm"
+            variant="outline"
+            onClick={() => inputRef.current?.click()}
+          >
+            <ImageIcon />
+            {custom !== null ? gt`Change image` : gt`Choose image`}
+          </Button>
+          {custom !== null ? (
+            <Button
+              aria-label={gt`Remove your background image`}
+              disabled={saving}
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setProblem(null);
+                void clearCustomBackgroundImage();
+              }}
+            >
+              <XIcon />
+              {gt`Remove`}
+            </Button>
+          ) : null}
+        </div>
+      }
+    />
+  );
+}
+
+/** The app's own background image layer; see ThemeBackgroundLayer. */
 export function BackgroundSection() {
   const gt = useGT();
   const m = useMessages();
   const searchableSetting = useSearchableSetting();
-  const hasImage =
+  const hasThemeImage =
     useSyncExternalStore(subscribeThemeBackgroundUrl, getThemeBackgroundUrl, () => null) !== null;
+  const hasCustomImage = useCustomBackgroundImage() !== null;
+  const hasImage = hasThemeImage || hasCustomImage;
   const background = useThemeBackgroundSettings();
   const update = updateThemeBackgroundSettings;
   const onSliderChange = (key: SliderKey, value: number) => update({ [key]: value });
@@ -107,8 +222,8 @@ export function BackgroundSection() {
         {...searchableSetting("theme-background")}
         description={
           hasImage
-            ? gt`Draw the theme's background image under the conversation, optionally dithered. Off leaves it to the theme's CSS.`
-            : gt`Only themes that publish a background image use this. The current theme has none.`
+            ? gt`Draw the background image under the conversation, optionally dithered. Off leaves it to the theme's CSS.`
+            : gt`Draw a background image under the conversation. Choose your own image below; the current theme has none.`
         }
         resetAction={
           background.layer !== DEFAULT_THEME_BACKGROUND_SETTINGS.layer ? (
@@ -139,6 +254,7 @@ export function BackgroundSection() {
           </div>
         }
       />
+      <CustomImageRow hasThemeImage={hasThemeImage} />
       {background.layer === "off" ? null : (
         <>
           <SliderRow

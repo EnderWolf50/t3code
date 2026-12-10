@@ -9,6 +9,10 @@ import {
   resetThemeBackgroundSettings,
   useThemeBackgroundSettings,
 } from "../../themeBackgroundSettings";
+import {
+  clearCustomBackgroundImage,
+  useCustomBackgroundImage,
+} from "../../themeBackgroundCustomImage";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { CheckIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
@@ -508,6 +512,7 @@ export function useSettingsRestore(onRestored?: () => void) {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const themeBackground = useThemeBackgroundSettings();
+  const customBackgroundImage = useCustomBackgroundImage();
 
   const isTextGenerationModelDirty = !Equal.equals(
     settings.textGenerationModelSelection ?? null,
@@ -525,6 +530,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       : []),
     ...(settings.glassOpacity !== DEFAULT_UNIFIED_SETTINGS.glassOpacity ? [gt`Glass opacity`] : []),
     ...(!isDefaultThemeBackgroundSettings(themeBackground) ? [gt`Background layer`] : []),
+    ...(customBackgroundImage !== null ? [gt`Background image`] : []),
     ...(settings.diffColorScheme !== DEFAULT_UNIFIED_SETTINGS.diffColorScheme
       ? [gt`Diff colors`]
       : []),
@@ -811,6 +817,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       enableAgentBrowserAccess: DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserAccess,
     });
     resetThemeBackgroundSettings();
+    void clearCustomBackgroundImage();
     setHiddenNavigationEntries([]);
     onRestored?.();
   };

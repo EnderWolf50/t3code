@@ -1,10 +1,15 @@
 import { useSyncExternalStore, type CSSProperties } from "react";
 
 import { getThemeBackgroundUrl, subscribeThemeBackgroundUrl } from "../../themeBackground";
+import {
+  selectThemeBackgroundUrl,
+  useCustomBackgroundImage,
+} from "../../themeBackgroundCustomImage";
 import { startDitherCanvas } from "../../themeBackgroundDither";
 import { useThemeBackgroundSettings } from "../../themeBackgroundSettings";
 
-const PLAIN_IMAGE = "var(--theme-background-image) center / cover no-repeat";
+// The URL itself, not `--theme-background-image`: that stays the theme's for theme CSS.
+const plainImage = (url: string) => `url("${url}") center / cover no-repeat`;
 
 /** Its own component so the renderer restarts only for a new image, not a filter change. */
 function DitherCanvas({ url }: { url: string }) {
@@ -13,9 +18,9 @@ function DitherCanvas({ url }: { url: string }) {
       ref={(canvas) => {
         if (canvas === null) return;
         // The plain image shows through until a dithered frame lands, and whenever dithering fails.
-        canvas.style.background = PLAIN_IMAGE;
+        canvas.style.background = plainImage(url);
         return startDitherCanvas(canvas, url, (dithered) => {
-          canvas.style.background = dithered ? "" : PLAIN_IMAGE;
+          canvas.style.background = dithered ? "" : plainImage(url);
         });
       }}
     />
@@ -23,11 +28,16 @@ function DitherCanvas({ url }: { url: string }) {
 }
 
 /**
- * Paints the active theme's background image under the conversation when the user turns the
- * layer on. Its own opaque base hides anything theme CSS painted there.
+ * Paints the device's own background image, else the active theme's, under the conversation when
+ * the user turns the layer on. Its own opaque base hides anything theme CSS painted there.
  */
 export function ThemeBackgroundLayer() {
-  const url = useSyncExternalStore(subscribeThemeBackgroundUrl, getThemeBackgroundUrl, () => null);
+  const themeUrl = useSyncExternalStore(
+    subscribeThemeBackgroundUrl,
+    getThemeBackgroundUrl,
+    () => null,
+  );
+  const url = selectThemeBackgroundUrl(useCustomBackgroundImage()?.url ?? null, themeUrl);
   const settings = useThemeBackgroundSettings();
   if (settings.layer === "off" || url === null) return null;
   const filters = [
@@ -58,7 +68,7 @@ export function ThemeBackgroundLayer() {
       ) : (
         <div
           data-theme-background-image="image"
-          style={{ ...imageStyle, background: PLAIN_IMAGE }}
+          style={{ ...imageStyle, background: plainImage(url) }}
         />
       )}
       {settings.overlay > 0 ? <div data-theme-background-overlay /> : null}

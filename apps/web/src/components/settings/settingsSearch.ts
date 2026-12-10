@@ -511,6 +511,12 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "theme-background-custom-image",
+    title: msg("Your background image"),
+    to: "/settings/appearance",
+    searchTerms: [msg("custom own background image wallpaper picture photo upload choose file")],
+  },
+  {
     id: "theme-background-fabric",
     title: msg("Animated dither"),
     to: "/settings/appearance",
