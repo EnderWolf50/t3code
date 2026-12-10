@@ -2871,10 +2871,19 @@ code {
 ) {
   isolation: isolate;
 }
+/* Capy's input opacity over a background: a plain see-through card,
+   color-mix(in srgb, var(--card) N%, transparent), with no backdrop blur. A blur would average
+   the image away behind the composer, and the slider would seem to do nothing. */
 [data-workspace-area="conversation"]:has(> [data-theme-background-layer])
   ~ [data-chat-composer-overlay]
-  [data-slot="composer-shell"] {
-  --glass-opacity: var(--theme-background-composer-opacity);
+  :is([data-slot="composer-shell"], [data-slot="composer-host"])::before {
+  background-color: color-mix(
+    in srgb,
+    var(--chat-composer-glass-surface) var(--theme-background-composer-opacity, 100%),
+    transparent
+  );
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 [data-theme-background-layer] {
   position: absolute;
@@ -2888,10 +2897,13 @@ code {
   position: absolute;
   inset: 0;
 }
+/* One canvas pixel per CSS pixel, as Capy's ImageDithering (maxPixelCount = the CSS area), and
+   scaled up to device pixels without smoothing. */
 [data-theme-background-image] > canvas {
   display: block;
   width: 100%;
   height: 100%;
+  image-rendering: pixelated;
 }
 [data-theme-background-image] {
   opacity: calc(var(--theme-background-opacity) * 0.6);
@@ -2905,6 +2917,9 @@ code {
 }
 [data-theme-background-fade] {
   opacity: var(--theme-background-fade);
+}
+[data-theme-background-fade],
+[data-theme-background-fabric-fade] {
   background: linear-gradient(
     to bottom,
     transparent 30%,
@@ -2914,7 +2929,9 @@ code {
   );
 }
 /* Same z-index as the layer and later in the DOM, so it paints over the layer. The canvas has one
-   pixel per 3 CSS px cell; a theme recolors it with --theme-background-fabric-ink. */
+   pixel per cell (3 CSS px by default); a theme recolors it with --theme-background-fabric-ink.
+   Capy's mask (its fabric over the new-task panel) keeps it to the top and the sides, clear of
+   the conversation and the composer. */
 [data-theme-background-fabric] {
   position: absolute;
   inset: 0;
@@ -2924,14 +2941,32 @@ code {
   height: 100%;
   pointer-events: none;
   image-rendering: pixelated;
-  opacity: 0.2;
+  opacity: min(1, calc(0.2 * var(--theme-background-fabric-strength, 1)));
   mix-blend-mode: multiply;
+  mask-image: radial-gradient(
+    ellipse 150% 135% at 50% 110%,
+    rgb(0 0 0 / 0) 0%,
+    rgb(0 0 0 / 0) 42%,
+    rgb(0 0 0 / 0.45) 66%,
+    rgb(0 0 0 / 1) 92%
+  );
+  mask-size: 100% 100%;
+  mask-repeat: no-repeat;
 }
 .dark [data-theme-background-fabric] {
-  opacity: 0.25;
+  opacity: min(1, calc(0.25 * var(--theme-background-fabric-strength, 1)));
   mix-blend-mode: screen;
 }
-.dark [data-theme-background-fade] {
+/* Capy draws its bottom fade over the fabric when there is no image (ThemeBackgroundFabric.tsx);
+   with an image, the layer's own fade sits under the fabric instead. */
+[data-theme-background-fabric-fade] {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+.dark [data-theme-background-fade],
+.dark [data-theme-background-fabric-fade] {
   background: linear-gradient(
     to bottom,
     transparent 12%,

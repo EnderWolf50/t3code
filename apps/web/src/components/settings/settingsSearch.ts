@@ -507,7 +507,9 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Background layer"),
     to: "/settings/appearance",
     searchTerms: [
-      msg("theme background image wallpaper dither brightness blur opacity overlay fade composer"),
+      msg(
+        "theme background image wallpaper dither brightness blur opacity overlay fade composer cell size color steps",
+      ),
     ],
   },
   {
@@ -520,7 +522,10 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "theme-background-fabric",
     title: msg("Animated dither"),
     to: "/settings/appearance",
-    searchTerms: [msg("fabric animated dither pattern texture noise background motion")],
+    searchTerms: [
+      msg("fabric animated dither pattern texture noise background motion"),
+      msg("dither speed pattern size dot size coverage strength color ink"),
+    ],
   },
   {
     id: "project-grouping",

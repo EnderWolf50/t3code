@@ -1,323 +1,297 @@
-/** Edge of a dither cell in CSS pixels. */
-const CELL_SIZE = 2;
-/** Brightness levels per channel after dithering. */
-const STEPS = 4;
-/** Longest texture edge whatever the canvas size: 4096² RGBA is 64 MiB before mipmaps. */
-const MAX_TEXTURE_EDGE = 4096;
+import { FULLSCREEN_VERTEX_SHADER, linkProgram } from "./themeBackgroundShader";
 
-const VERTEX_SHADER = `#version 300 es
-void main() {
-  vec2 corner = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
-  gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
-}`;
+/** What the settings tune; see ThemeBackgroundSettings. */
+export type DitherParams = {
+  /** Edge of a cell in CSS pixels (Capy's `size`, 2). */
+  readonly cellSize: number;
+  /** Brightness levels per channel (Capy's `colorSteps`, 4). */
+  readonly colorSteps: number;
+};
 
-// Ordered (Bayer 8x8) dither of the cover-fit image, one sample per cell, keeping each cell's hue.
-// The texture and the output are premultiplied, so transparent areas stay transparent.
+// Capy's ImageDithering shader (paper-shaders) line for line, its props fixed (cover, 8x8,
+// originalColors; scale 1, no rotation or offset) but u_pxSize and u_colorSteps. u_pixelRatio is
+// 1 (one canvas pixel per CSS pixel); the texture is unpremultiplied, as Capy's <img> upload.
 const FRAGMENT_SHADER = `#version 300 es
-precision highp float;
-uniform sampler2D image;
-uniform vec2 canvasSize;
-uniform vec2 imageSize;
-uniform float cellSize;
-uniform float steps;
-out vec4 color;
-const int BAYER[64] = int[64](
-  0, 32, 8, 40, 2, 34, 10, 42,
-  48, 16, 56, 24, 50, 18, 58, 26,
-  12, 44, 4, 36, 14, 46, 6, 38,
-  60, 28, 52, 20, 62, 30, 54, 22,
-  3, 35, 11, 43, 1, 33, 9, 41,
-  51, 19, 59, 27, 49, 17, 57, 25,
-  15, 47, 7, 39, 13, 45, 5, 37,
-  63, 31, 55, 23, 61, 29, 53, 21
+precision mediump float;
+
+uniform vec2 u_resolution;
+uniform float u_pixelRatio;
+uniform sampler2D u_image;
+uniform float u_imageAspectRatio;
+uniform float u_pxSize;
+uniform float u_colorSteps;
+
+out vec4 fragColor;
+
+float getUvFrame(vec2 uv, vec2 pad) {
+  float aa = 0.0001;
+
+  float left   = smoothstep(-pad.x, -pad.x + aa, uv.x);
+  float right  = smoothstep(1.0 + pad.x, 1.0 + pad.x - aa, uv.x);
+  float bottom = smoothstep(-pad.y, -pad.y + aa, uv.y);
+  float top    = smoothstep(1.0 + pad.y, 1.0 + pad.y - aa, uv.y);
+
+  return left * right * bottom * top;
+}
+
+vec2 getImageUV(vec2 uv) {
+  // fit = cover
+  vec2 imageBoxSize;
+  imageBoxSize.x = max(u_resolution.x / u_imageAspectRatio, u_resolution.y) * u_imageAspectRatio;
+  imageBoxSize.y = imageBoxSize.x / u_imageAspectRatio;
+  vec2 imageBoxScale = u_resolution.xy / imageBoxSize;
+
+  vec2 imageUV = uv;
+  imageUV *= imageBoxScale;
+
+  imageUV += .5;
+  imageUV.y = 1. - imageUV.y;
+
+  return imageUV;
+}
+
+const int bayer8x8[64] = int[64](
+0, 32, 8, 40, 2, 34, 10, 42,
+48, 16, 56, 24, 50, 18, 58, 26,
+12, 44, 4, 36, 14, 46, 6, 38,
+60, 28, 52, 20, 62, 30, 54, 22,
+3, 35, 11, 43, 1, 33, 9, 41,
+51, 19, 59, 27, 49, 17, 57, 25,
+15, 47, 7, 39, 13, 45, 5, 37,
+63, 31, 55, 23, 61, 29, 53, 21
 );
+
+float getBayerValue(vec2 uv) {
+  ivec2 pos = ivec2(fract(uv / 8.) * 8.);
+  int index = pos.y * 8 + pos.x;
+  return float(bayer8x8[index]) / 64.0;
+}
+
 void main() {
-  vec2 pixel = vec2(gl_FragCoord.x, canvasSize.y - gl_FragCoord.y);
-  vec2 origin = floor(canvasSize * 0.5);
-  vec2 cell = floor((pixel - origin) / cellSize);
-  vec2 center = origin + (cell + 0.5) * cellSize;
-  float scale = max(canvasSize.x / imageSize.x, canvasSize.y / imageSize.y);
-  vec2 uv = (center - canvasSize * 0.5) / (imageSize * scale) + 0.5;
-  vec4 texel = textureLod(image, uv, log2(max(cellSize / scale, 1.0)));
-  vec3 rgb = texel.a > 0.0 ? texel.rgb / texel.a : vec3(0.0);
-  float lum = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
-  ivec2 index = ivec2(mod(cell, 8.0));
-  float threshold = float(BAYER[index.y * 8 + index.x]) / 64.0;
-  float level = floor(clamp(lum + (threshold - 0.5) / steps, 0.0, 1.0) * steps + 0.5) / steps;
-  color = vec4(clamp(rgb / max(lum, 0.001) * level, 0.0, 1.0) * texel.a, texel.a);
+  float pxSize = u_pxSize * u_pixelRatio;
+  vec2 pxSizeUV = gl_FragCoord.xy - .5 * u_resolution;
+  pxSizeUV /= pxSize;
+  vec2 canvasPixelizedUV = (floor(pxSizeUV) + .5) * pxSize;
+  vec2 normalizedUV = canvasPixelizedUV / u_resolution;
+
+  vec2 imageUV = getImageUV(normalizedUV);
+  vec4 image = texture(u_image, imageUV);
+  float frame = getUvFrame(imageUV, pxSize / u_resolution);
+
+  float lum = dot(vec3(.2126, .7152, .0722), image.rgb);
+
+  float dithering = getBayerValue(pxSizeUV);
+
+  float colorSteps = max(floor(u_colorSteps), 1.);
+
+  dithering -= .5;
+  float brightness = clamp(lum + dithering / colorSteps, 0.0, 1.0);
+  brightness = mix(0.0, brightness, frame);
+  brightness = mix(0.0, brightness, image.a);
+  float quantLum = floor(brightness * colorSteps + 0.5) / colorSteps;
+  quantLum = mix(0.0, quantLum, frame);
+
+  // originalColors
+  vec3 normColor = image.rgb / max(lum, 0.001);
+  vec3 color = normColor * quantLum;
+  float quantAlpha = floor(image.a * colorSteps + 0.5) / colorSteps;
+  float opacity = mix(quantLum, 1., quantAlpha);
+
+  fragColor = vec4(color, opacity);
 }`;
 
 type Size = { readonly width: number; readonly height: number };
-/** A canvas's size in device pixels and its device pixels per CSS pixel. */
-type CanvasMetrics = Size & { readonly ratio: number };
 
-function sameCanvasMetrics(a: CanvasMetrics | null, b: CanvasMetrics): boolean {
-  return a !== null && a.width === b.width && a.height === b.height && a.ratio === b.ratio;
-}
-
-/** Cell edge in device pixels; fractional, so a cell stays 2 CSS pixels at a 1.25 ratio. */
-function ditherCellSize(ratio: number): number {
-  return Math.max(1, CELL_SIZE * ratio);
+function sameSize(a: Size | null, b: Size): boolean {
+  return a !== null && a.width === b.width && a.height === b.height;
 }
 
 /**
- * The texture size that still fills `canvas` at full resolution when `image` is cover-fit,
- * never larger than the image itself nor `maxEdge` on its longer side.
+ * The canvas's pixel size for a `css` box: one pixel per CSS pixel whatever the device pixel ratio,
+ * as Capy caps ImageDithering at the CSS area; CSS scales it up with `image-rendering: pixelated`.
  */
-export function coverTextureSize(image: Size, canvas: Size, maxEdge = MAX_TEXTURE_EDGE): Size {
-  const scale = Math.min(
-    1,
-    Math.max(canvas.width / image.width, canvas.height / image.height),
-    maxEdge / Math.max(image.width, image.height),
-  );
+export function ditherCanvasSize(css: Size): Size {
+  return { width: Math.round(css.width), height: Math.round(css.height) };
+}
+
+/**
+ * The texture for an `image`: its own size, as Capy uploads the decoded image as is, shrunk only
+ * to fit `maxEdge`, the GPU's largest texture.
+ */
+export function ditherTextureSize(image: Size, maxEdge: number): Size {
+  const scale = Math.min(1, maxEdge / Math.max(image.width, image.height));
   return {
-    width: Math.max(1, Math.min(image.width, Math.ceil(image.width * scale))),
-    height: Math.max(1, Math.min(image.height, Math.ceil(image.height * scale))),
+    width: Math.max(1, Math.round(image.width * scale)),
+    height: Math.max(1, Math.round(image.height * scale)),
   };
 }
 
-function compile(gl: WebGL2RenderingContext, type: number, source: string): WebGLShader | null {
-  const shader = gl.createShader(type);
-  if (shader === null) return null;
-  gl.shaderSource(shader, source);
-  gl.compileShader(shader);
-  return gl.getShaderParameter(shader, gl.COMPILE_STATUS) ? shader : null;
+type DitherProgram = {
+  readonly program: WebGLProgram;
+  readonly resolution: WebGLUniformLocation | null;
+  readonly pixelRatio: WebGLUniformLocation | null;
+  readonly image: WebGLUniformLocation | null;
+  readonly aspect: WebGLUniformLocation | null;
+  readonly pxSize: WebGLUniformLocation | null;
+  readonly colorSteps: WebGLUniformLocation | null;
+};
+
+function createProgram(gl: WebGL2RenderingContext): DitherProgram | null {
+  const program = linkProgram(gl, FULLSCREEN_VERTEX_SHADER, FRAGMENT_SHADER);
+  if (program === null) return null;
+  return {
+    program,
+    resolution: gl.getUniformLocation(program, "u_resolution"),
+    pixelRatio: gl.getUniformLocation(program, "u_pixelRatio"),
+    image: gl.getUniformLocation(program, "u_image"),
+    aspect: gl.getUniformLocation(program, "u_imageAspectRatio"),
+    pxSize: gl.getUniformLocation(program, "u_pxSize"),
+    colorSteps: gl.getUniformLocation(program, "u_colorSteps"),
+  };
 }
 
-function createProgram(gl: WebGL2RenderingContext): WebGLProgram | null {
-  const vertex = compile(gl, gl.VERTEX_SHADER, VERTEX_SHADER);
-  const fragment = compile(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER);
-  const program = gl.createProgram();
-  if (vertex === null || fragment === null || program === null) return null;
-  gl.attachShader(program, vertex);
-  gl.attachShader(program, fragment);
-  gl.linkProgram(program);
-  gl.deleteShader(vertex);
-  gl.deleteShader(fragment);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return null;
-  gl.useProgram(program);
-  gl.uniform1f(gl.getUniformLocation(program, "steps"), STEPS);
-  return program;
-}
+export type DitherController = {
+  /** Redraws with new parameters; the program and the decoded image stay. */
+  readonly update: (params: DitherParams) => void;
+  readonly dispose: () => void;
+};
 
 /**
- * Draws `url` dithered into `canvas`, cover-fit. It draws only when the image, the canvas's
- * device-pixel size or the device pixel ratio changes, never on a loop. `onDithered` reports
- * whether the canvas shows a dithered frame: false until the first one, and again when the image
- * cannot be decoded, WebGL2 fails or the context is lost, so the caller can show the plain image.
+ * Draws `url` dithered into `canvas`, cover-fit, only when the image, the canvas's CSS size or the
+ * parameters change, never on a loop; the image is decoded once. Until the first frame, or when
+ * WebGL2 or decoding fails, the canvas stays transparent over the caller's plain image.
  */
 export function startDitherCanvas(
   canvas: HTMLCanvasElement,
   url: string,
-  onDithered: (dithered: boolean) => void,
-): () => void {
-  // Not opaque: an undrawn opaque canvas shows black until the image decodes.
+  initial: DitherParams,
+): DitherController {
+  // Capy's context attributes (paper-shaders' defaults for its background).
   const gl = canvas.getContext("webgl2", {
+    alpha: true,
     antialias: false,
     depth: false,
     stencil: false,
-    powerPreference: "low-power",
+    premultipliedAlpha: true,
+    preserveDrawingBuffer: false,
   });
   let disposed = false;
-  let dithered = false;
-  const report = (next: boolean) => {
-    if (disposed || next === dithered) return;
-    dithered = next;
-    onDithered(next);
-  };
-  if (gl === null) return () => {};
-  const maxEdge = Math.min(MAX_TEXTURE_EDGE, gl.getParameter(gl.MAX_TEXTURE_SIZE) as number);
-  let source: Blob | null = null;
-  let imageSize: Size | null = null;
-  let program: WebGLProgram | null = createProgram(gl);
+  if (gl === null) return { update: () => {}, dispose: () => {} };
+  const maxEdge = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+  let params = initial;
+  let bitmap: ImageBitmap | null = null;
+  let dither: DitherProgram | null = createProgram(gl);
   let texture: WebGLTexture | null = null;
-  let textureSize: Size | null = null;
-  let decoding = false;
-  let failed = false;
-  let metrics: CanvasMetrics | null = null;
-  let drawn: CanvasMetrics | null = null;
+  let size: Size | null = null;
 
-  const fail = () => {
-    failed = true;
-    report(false);
+  const upload = () => {
+    if (dither === null || bitmap === null || texture !== null) return;
+    texture = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
+    gl.uniform1i(dither.image, 0);
+    gl.uniform1f(dither.aspect, bitmap.width / bitmap.height);
   };
 
   const draw = () => {
-    if (program === null || textureSize === null || metrics === null || gl.isContextLost()) return;
-    if (sameCanvasMetrics(drawn, metrics)) return;
-    const { width, height, ratio } = metrics;
-    if (canvas.width !== width) canvas.width = width;
-    if (canvas.height !== height) canvas.height = height;
-    gl.viewport(0, 0, width, height);
-    gl.uniform2f(gl.getUniformLocation(program, "canvasSize"), width, height);
-    gl.uniform2f(
-      gl.getUniformLocation(program, "imageSize"),
-      textureSize.width,
-      textureSize.height,
-    );
-    gl.uniform1f(gl.getUniformLocation(program, "cellSize"), ditherCellSize(ratio));
+    if (disposed || dither === null || bitmap === null || size === null) return;
+    if (gl.isContextLost() || size.width === 0 || size.height === 0) return;
+    upload();
+    if (canvas.width !== size.width) canvas.width = size.width;
+    if (canvas.height !== size.height) canvas.height = size.height;
+    gl.viewport(0, 0, size.width, size.height);
+    gl.uniform2f(dither.resolution, size.width, size.height);
+    gl.uniform1f(dither.pixelRatio, 1);
+    gl.uniform1f(dither.pxSize, params.cellSize);
+    gl.uniform1f(dither.colorSteps, params.colorSteps);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    drawn = metrics;
-    report(true);
   };
 
-  const upload = (bitmap: ImageBitmap) => {
-    gl.deleteTexture(texture);
-    texture = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
-    gl.generateMipmap(gl.TEXTURE_2D);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    textureSize = { width: bitmap.width, height: bitmap.height };
-    drawn = null;
-  };
-
-  // Decodes the image at the size the canvas needs, again only when the canvas outgrows it.
-  const render = () => {
-    if (disposed || failed || source === null || metrics === null) return;
-    if (program === null || gl.isContextLost()) return;
-    if (metrics.width === 0 || metrics.height === 0) return;
-    // The current texture keeps drawing while a larger one decodes.
-    draw();
-    const blob = source;
-    const needed = imageSize === null ? null : coverTextureSize(imageSize, metrics, maxEdge);
-    if (
-      decoding ||
-      (needed !== null &&
-        textureSize !== null &&
-        textureSize.width >= needed.width &&
-        textureSize.height >= needed.height)
-    ) {
-      return;
-    }
-    decoding = true;
-    const canvasSize = metrics;
-    // ImageBitmap ignores UNPACK_PREMULTIPLY_ALPHA_WEBGL, so it is premultiplied when created.
-    const decode = async () => {
-      if (needed !== null) {
-        return createImageBitmap(blob, {
-          premultiplyAlpha: "premultiply",
-          resizeWidth: needed.width,
-          resizeHeight: needed.height,
-          resizeQuality: "high",
-        });
-      }
-      const full = await createImageBitmap(blob, { premultiplyAlpha: "premultiply" });
-      imageSize = { width: full.width, height: full.height };
-      const target = coverTextureSize(imageSize, canvasSize, maxEdge);
-      if (target.width === full.width && target.height === full.height) return full;
-      try {
-        return await createImageBitmap(full, {
-          premultiplyAlpha: "premultiply",
-          resizeWidth: target.width,
-          resizeHeight: target.height,
-          resizeQuality: "high",
-        });
-      } finally {
-        full.close();
-      }
-    };
-    decode().then(
-      (bitmap) => {
-        decoding = false;
-        if (disposed || program === null || gl.isContextLost()) {
-          bitmap.close();
-          return;
-        }
-        upload(bitmap);
-        bitmap.close();
-        render();
-      },
-      () => {
-        decoding = false;
-        fail();
-      },
-    );
-  };
-
-  let frame = 0;
-  let observedBox: ResizeObserverSize | undefined;
-  const measure = () => {
-    frame = 0;
-    const rect = canvas.getBoundingClientRect();
-    const ratio = window.devicePixelRatio;
-    const next: CanvasMetrics = observedBox
-      ? {
-          width: observedBox.inlineSize,
-          height: observedBox.blockSize,
-          ratio: rect.width > 0 ? observedBox.inlineSize / rect.width : ratio,
-        }
-      : { width: Math.round(rect.width * ratio), height: Math.round(rect.height * ratio), ratio };
-    if (sameCanvasMetrics(metrics, next)) return;
-    metrics = next;
-    render();
-  };
-  // The observer and a pixel-ratio change can report the same resize; one frame measures both.
-  const scheduleMeasure = () => {
-    if (frame === 0) frame = requestAnimationFrame(measure);
-  };
-  // oxlint-disable-next-line t3code/no-raw-resize-observer -- Sets no React state, and needs device-pixel-content-box, which observeResize does not offer, to size the canvas to whole device pixels.
+  // oxlint-disable-next-line t3code/no-raw-resize-observer -- Sets no React state, and sizes a WebGL canvas in the observer's own frame.
   const resizeObserver = new ResizeObserver((entries) => {
-    observedBox = entries.at(-1)?.devicePixelContentBoxSize?.[0];
-    scheduleMeasure();
+    const box = entries.at(-1)?.contentBoxSize[0];
+    const rect = box === undefined ? canvas.getBoundingClientRect() : null;
+    const next = ditherCanvasSize(
+      box === undefined
+        ? { width: rect?.width ?? 0, height: rect?.height ?? 0 }
+        : { width: box.inlineSize, height: box.blockSize },
+    );
+    if (sameSize(size, next)) return;
+    size = next;
+    draw();
   });
-  try {
-    resizeObserver.observe(canvas, { box: "device-pixel-content-box" });
-  } catch {
-    resizeObserver.observe(canvas);
-  }
-
-  let resolution: MediaQueryList | null = null;
-  const watchResolution = () => {
-    resolution?.removeEventListener("change", onResolutionChange);
-    resolution = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
-    resolution.addEventListener("change", onResolutionChange);
-  };
-  // Safari has no device-pixel-content-box, so a zoom alone would not reach the observer.
-  function onResolutionChange() {
-    watchResolution();
-    scheduleMeasure();
-  }
-  watchResolution();
+  resizeObserver.observe(canvas);
 
   const onContextLost = (event: Event) => {
     event.preventDefault();
-    program = null;
+    dither = null;
     texture = null;
-    textureSize = null;
-    drawn = null;
-    report(false);
   };
   const onContextRestored = () => {
-    program = createProgram(gl);
-    if (program === null) fail();
-    else render();
+    dither = createProgram(gl);
+    draw();
   };
   canvas.addEventListener("webglcontextlost", onContextLost);
   canvas.addEventListener("webglcontextrestored", onContextRestored);
 
-  if (program === null) fail();
-  else {
+  // Unpremultiplied, as WebGL uploads Capy's <img>; shrunk only past the GPU's texture limit.
+  const decode = async (blob: Blob) => {
+    const full = await createImageBitmap(blob, { premultiplyAlpha: "none" });
+    const target = ditherTextureSize({ width: full.width, height: full.height }, maxEdge);
+    if (target.width === full.width && target.height === full.height) return full;
+    try {
+      return await createImageBitmap(full, {
+        premultiplyAlpha: "none",
+        resizeWidth: target.width,
+        resizeHeight: target.height,
+        resizeQuality: "high",
+      });
+    } finally {
+      full.close();
+    }
+  };
+
+  if (dither !== null) {
     fetch(url)
       .then((response) => response.blob())
-      .then((blob) => {
-        source = blob;
-        render();
-      }, fail);
+      .then(decode)
+      .then(
+        (decoded) => {
+          if (disposed) {
+            decoded.close();
+            return;
+          }
+          bitmap = decoded;
+          draw();
+        },
+        (error: unknown) => console.error("[THEME_BACKGROUND] Could not dither the image.", error),
+      );
   }
 
-  return () => {
-    disposed = true;
-    cancelAnimationFrame(frame);
-    resizeObserver.disconnect();
-    resolution?.removeEventListener("change", onResolutionChange);
-    canvas.removeEventListener("webglcontextlost", onContextLost);
-    canvas.removeEventListener("webglcontextrestored", onContextRestored);
-    // A remount reuses this canvas's context, so it is cleaned rather than lost.
-    gl.deleteTexture(texture);
-    gl.deleteProgram(program);
+  return {
+    update(next) {
+      if (disposed) return;
+      if (next.cellSize === params.cellSize && next.colorSteps === params.colorSteps) return;
+      params = next;
+      draw();
+    },
+    dispose() {
+      disposed = true;
+      resizeObserver.disconnect();
+      canvas.removeEventListener("webglcontextlost", onContextLost);
+      canvas.removeEventListener("webglcontextrestored", onContextRestored);
+      bitmap?.close();
+      bitmap = null;
+      // A remount reuses this canvas's context, so it is cleaned rather than lost.
+      gl.deleteTexture(texture);
+      if (dither !== null) gl.deleteProgram(dither.program);
+    },
   };
 }

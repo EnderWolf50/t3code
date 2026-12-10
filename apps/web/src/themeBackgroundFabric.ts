@@ -1,5 +1,5 @@
-/** Edge of a fabric cell in CSS pixels, whatever the device pixel ratio. */
-const FABRIC_CELL_SIZE = 3;
+import { FULLSCREEN_VERTEX_SHADER, linkProgram } from "./themeBackgroundShader";
+
 /** The animation never redraws more often than this. */
 const FABRIC_FRAMES_PER_SECOND = 30;
 /** The shader's clock when the animation starts, as Capy's frame 40000 at its speed. */
@@ -9,25 +9,64 @@ const FABRIC_SPEED = 0.5;
 export const FABRIC_STATIC_TIME = 40;
 /** Custom property a theme sets to recolor the pattern. */
 const FABRIC_INK_VARIABLE = "--theme-background-fabric-ink";
-const FABRIC_DEFAULT_INK = "#778abd";
+/** Capy's `--shader-ink`: `#778abd` in light appearance and the darker `#566a9e` in dark. */
+const FABRIC_DEFAULT_INK = { light: "#778abd", dark: "#566a9e" } as const;
 
-/** A longer gap between two frames (a stalled tab) advances the clock by this much only. */
-const MAX_CLOCK_STEP_MS = 100;
+/** A longer gap between two frames (a stalled tab) advances the clock by two frames only, as Capy. */
+const MAX_CLOCK_STEP_MS = 2000 / FABRIC_FRAMES_PER_SECOND;
 
 type Size = { readonly width: number; readonly height: number };
 type Rgb = readonly [number, number, number];
 
-/** One canvas pixel per cell: the canvas covers `css` with cells of `FABRIC_CELL_SIZE`. */
-export function fabricCanvasSize(css: Size): Size {
+/** What the settings tune; see ThemeBackgroundSettings for each field's meaning. */
+export type FabricParams = {
+  readonly speed: number;
+  readonly scale: number;
+  readonly cellSize: number;
+  readonly coverage: number;
+  readonly ink: string | null;
+};
+
+/** One canvas pixel per cell: the canvas covers `css` with cells of `cellSize` CSS px. */
+export function fabricCanvasSize(css: Size, cellSize: number): Size {
   return {
-    width: Math.ceil(css.width / FABRIC_CELL_SIZE),
-    height: Math.ceil(css.height / FABRIC_CELL_SIZE),
+    width: Math.ceil(css.width / cellSize),
+    height: Math.ceil(css.height / cellSize),
   };
 }
 
-/** The shader's `u_time` in its own units for `elapsedMs` since the animation started. */
+/**
+ * The shader's `u_time` in its own units for `elapsedMs` of animation at Capy's speed since it
+ * started.
+ */
 export function fabricTime(elapsedMs: number): number {
   return (FABRIC_START_FRAME + elapsedMs * FABRIC_SPEED) * 0.001;
+}
+
+/** How far `fabricTime`'s clock moves for `deltaMs` between two frames at `speed` percent. */
+export function fabricClockStep(deltaMs: number, speed: number): number {
+  return (Math.min(deltaMs, MAX_CLOCK_STEP_MS) * speed) / 100;
+}
+
+/** Capy's `u_scale` (2) at 100%: the noise is sampled at CSS px / this. */
+export function fabricNoiseScale(scale: number): number {
+  return (2 * scale) / 100;
+}
+
+/** Added to the noise before Capy's threshold; 0 at coverage 50. */
+export function fabricShapeBias(coverage: number): number {
+  return (coverage - 50) / 100;
+}
+
+/** `#rrggbb` for 0..1 channels, as a colour input takes it. */
+export function rgbToHex(rgb: Rgb): string {
+  return `#${rgb
+    .map((channel) =>
+      Math.round(Math.min(1, Math.max(0, channel)) * 255)
+        .toString(16)
+        .padStart(2, "0"),
+    )
+    .join("")}`;
 }
 
 /**
@@ -63,7 +102,10 @@ export function parseHexColor(value: string): Rgb | null {
   ];
 }
 
-const DEFAULT_INK = parseHexColor(FABRIC_DEFAULT_INK) as Rgb;
+const DEFAULT_INK = {
+  light: parseHexColor(FABRIC_DEFAULT_INK.light) as Rgb,
+  dark: parseHexColor(FABRIC_DEFAULT_INK.dark) as Rgb,
+};
 
 let colorProbe: CanvasRenderingContext2D | null | undefined;
 
@@ -87,27 +129,39 @@ function parseCssColor(value: string): Rgb | null {
   return [r / 255, g / 255, b / 255];
 }
 
-function parseInk(value: string): Rgb {
+function parseInk(value: string, dark: boolean): Rgb {
+  const fallback = dark ? DEFAULT_INK.dark : DEFAULT_INK.light;
   const text = value.trim();
-  if (text === "") return DEFAULT_INK;
-  return parseHexColor(text) ?? parseCssColor(text) ?? DEFAULT_INK;
+  if (text === "") return fallback;
+  return parseHexColor(text) ?? parseCssColor(text) ?? fallback;
 }
 
-const VERTEX_SHADER = `#version 300 es
-void main() {
-  vec2 corner = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
-  gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
-}`;
+/** `value` (a CSS colour, or empty for none) as `#rrggbb`; Capy's ink for the appearance if unset. */
+export function resolveFabricInk(value: string, dark: boolean): string {
+  return rgbToHex(parseInk(value, dark));
+}
 
-// Capy's "fabric": two octaves of drifting simplex noise, thresholded against an 8x8 Bayer matrix
-// per 3 CSS px cell. The output is premultiplied ink where the dither is lit, transparent elsewhere.
-// `mediump` as in Capy: desktop GPUs run it at full precision, and it is the cheaper choice on
-// phones, where the permutation hash's 16-bit rounding would show as noise.
+const isDarkAppearance = () => document.documentElement.classList.contains("dark");
+
+/** The theme's fabric ink as `element` sees it, as `#rrggbb`; Capy's default when unset. */
+export function readThemeFabricInk(element: Element): string {
+  return resolveFabricInk(
+    getComputedStyle(element).getPropertyValue(FABRIC_INK_VARIABLE),
+    isDarkAppearance(),
+  );
+}
+
+// Capy's fabric (paper-shaders Dithering, simplex, 8x8): two octaves of drifting simplex noise
+// against an 8x8 Bayer matrix per cell, as premultiplied ink. At the defaults u_scale is Capy's 2
+// and u_bias 0, which makes it Capy's shader exactly.
 const FRAGMENT_SHADER = `#version 300 es
 precision mediump float;
 uniform vec2 u_res;
 uniform float u_time;
 uniform vec3 u_ink;
+uniform float u_cell;
+uniform float u_scale;
+uniform float u_bias;
 out vec4 fragColor;
 const float BAYER[64] = float[64](
   0., 32., 8., 40., 2., 34., 10., 42.,
@@ -131,76 +185,72 @@ m*=1.79284291400159-0.85373472095314*(a0*a0+h*h);vec3 g;g.x=a0.x*x0.x+h.x*x0.y;g
 return 130.0*dot(m,g);}
 void main() {
   vec2 c = gl_FragCoord.xy - .5 * u_res;
-  vec2 css = (floor(c) + .5) * ${FABRIC_CELL_SIZE.toFixed(1)};
-  vec2 uv = (css / 2. + .5) * .001;
+  vec2 css = (floor(c) + .5) * u_cell;
+  vec2 uv = (css / u_scale + .5) * .001;
   float t = 0.5 * u_time;
   float n = .5 * snoise(uv - vec2(0., .3 * t)) + .5 * snoise(2. * uv + vec2(0., .32 * t));
-  float shape = smoothstep(.3, .9, .5 + .5 * n);
+  float shape = smoothstep(.3, .9, .5 + .5 * n + u_bias);
   float res = step(.5, shape + bayer8(ivec2(fract(c / 8.) * 8.)) / 64. - .5);
   fragColor = vec4(u_ink * res, res);
 }`;
-
-function compile(gl: WebGL2RenderingContext, type: number, source: string): WebGLShader | null {
-  const shader = gl.createShader(type);
-  if (shader === null) return null;
-  gl.shaderSource(shader, source);
-  gl.compileShader(shader);
-  if (gl.getShaderParameter(shader, gl.COMPILE_STATUS)) return shader;
-  console.error("[THEME_BACKGROUND] Fabric shader failed.", gl.getShaderInfoLog(shader));
-  gl.deleteShader(shader);
-  return null;
-}
 
 type FabricProgram = {
   readonly program: WebGLProgram;
   readonly resolution: WebGLUniformLocation | null;
   readonly time: WebGLUniformLocation | null;
   readonly ink: WebGLUniformLocation | null;
+  readonly cell: WebGLUniformLocation | null;
+  readonly scale: WebGLUniformLocation | null;
+  readonly bias: WebGLUniformLocation | null;
 };
 
 function createProgram(gl: WebGL2RenderingContext): FabricProgram | null {
-  const vertex = compile(gl, gl.VERTEX_SHADER, VERTEX_SHADER);
-  const fragment = compile(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER);
-  const program = gl.createProgram();
-  if (vertex === null || fragment === null || program === null) return null;
-  gl.attachShader(program, vertex);
-  gl.attachShader(program, fragment);
-  gl.linkProgram(program);
-  gl.deleteShader(vertex);
-  gl.deleteShader(fragment);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    console.error("[THEME_BACKGROUND] Fabric program failed.", gl.getProgramInfoLog(program));
-    gl.deleteProgram(program);
-    return null;
-  }
-  gl.useProgram(program);
+  const program = linkProgram(gl, FULLSCREEN_VERTEX_SHADER, FRAGMENT_SHADER);
+  if (program === null) return null;
   return {
     program,
     resolution: gl.getUniformLocation(program, "u_res"),
     time: gl.getUniformLocation(program, "u_time"),
     ink: gl.getUniformLocation(program, "u_ink"),
+    cell: gl.getUniformLocation(program, "u_cell"),
+    scale: gl.getUniformLocation(program, "u_scale"),
+    bias: gl.getUniformLocation(program, "u_bias"),
   };
 }
 
+export type FabricController = {
+  /** Applies new parameters as uniforms; a new cell size resizes the canvas. */
+  readonly update: (params: FabricParams) => void;
+  readonly dispose: () => void;
+};
+
 /**
  * Animates the fabric into `canvas`, one pixel per cell, so the caller stretches it with
- * `image-rendering: pixelated`. At most 30 fps; stopped while hidden, off screen or under reduced
- * motion (one still frame). Without WebGL2 it draws nothing.
+ * `image-rendering: pixelated`. At most 30 fps; stopped while hidden, off screen, at speed 0 or
+ * under reduced motion (one still frame). Without WebGL2 it draws nothing.
  */
-export function startFabricCanvas(canvas: HTMLCanvasElement): () => void {
+export function startFabricCanvas(
+  canvas: HTMLCanvasElement,
+  initial: FabricParams,
+): FabricController {
+  // Capy's context attributes (paper-shaders' defaults for its background).
   const gl = canvas.getContext("webgl2", {
+    alpha: true,
     antialias: false,
     depth: false,
     stencil: false,
-    powerPreference: "low-power",
+    premultipliedAlpha: true,
+    preserveDrawingBuffer: false,
   });
-  if (gl === null) return () => {};
+  if (gl === null) return { update: () => {}, dispose: () => {} };
 
   let disposed = false;
+  let params = initial;
   let fabric: FabricProgram | null = createProgram(gl);
-  let ink: Rgb = DEFAULT_INK;
-  let inkText: string | null = null;
+  let ink: Rgb = DEFAULT_INK.light;
+  let inkKey: string | null = null;
   let inkReadAt = Number.NEGATIVE_INFINITY;
+  let css: Size = { width: 0, height: 0 };
   let cells: Size = { width: 0, height: 0 };
   let sized = false;
   let elapsedMs = 0;
@@ -210,11 +260,15 @@ export function startFabricCanvas(canvas: HTMLCanvasElement): () => void {
   const gate = createFrameGate(FABRIC_FRAMES_PER_SECOND);
   const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
+  // The user's colour wins; otherwise the theme's custom property, else Capy's ink for the
+  // appearance; read again when either may change.
   const readInk = () => {
-    const text = getComputedStyle(canvas).getPropertyValue(FABRIC_INK_VARIABLE);
-    if (text === inkText) return false;
-    inkText = text;
-    ink = parseInk(text);
+    const text = params.ink ?? getComputedStyle(canvas).getPropertyValue(FABRIC_INK_VARIABLE);
+    const dark = isDarkAppearance();
+    const key = `${dark}|${text}`;
+    if (key === inkKey) return false;
+    inkKey = key;
+    ink = parseInk(text, dark);
     return true;
   };
 
@@ -225,13 +279,16 @@ export function startFabricCanvas(canvas: HTMLCanvasElement): () => void {
     gl.uniform2f(fabric.resolution, cells.width, cells.height);
     gl.uniform1f(fabric.time, time);
     gl.uniform3f(fabric.ink, ink[0], ink[1], ink[2]);
+    gl.uniform1f(fabric.cell, params.cellSize);
+    gl.uniform1f(fabric.scale, fabricNoiseScale(params.scale));
+    gl.uniform1f(fabric.bias, fabricShapeBias(params.coverage));
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   };
 
   const animating = () =>
-    ready() && !motion.matches && !document.hidden && intersecting && !disposed;
+    ready() && params.speed > 0 && !motion.matches && !document.hidden && intersecting && !disposed;
 
   const drawStill = () => {
     readInk();
@@ -242,7 +299,7 @@ export function startFabricCanvas(canvas: HTMLCanvasElement): () => void {
     frame = 0;
     if (!animating()) return;
     frame = requestAnimationFrame(tick);
-    elapsedMs += lastNow === null ? 0 : Math.min(now - lastNow, MAX_CLOCK_STEP_MS);
+    elapsedMs += lastNow === null ? 0 : fabricClockStep(now - lastNow, params.speed);
     lastNow = now;
     if (!gate.shouldRender(now)) return;
     // A theme or appearance switch changes the property without telling us; twice a second is
@@ -266,12 +323,12 @@ export function startFabricCanvas(canvas: HTMLCanvasElement): () => void {
     }
     cancelAnimationFrame(frame);
     frame = 0;
-    // Reduced motion shows one still frame; a hidden or off-screen canvas keeps its last one.
-    if (ready() && motion.matches) drawStill();
+    // A still frame under reduced motion or at speed 0; a hidden or off-screen canvas keeps its last.
+    if (ready() && (motion.matches || params.speed === 0)) drawStill();
   };
 
-  const resize = (cssWidth: number, cssHeight: number) => {
-    const next = fabricCanvasSize({ width: cssWidth, height: cssHeight });
+  const resize = () => {
+    const next = fabricCanvasSize(css, params.cellSize);
     sized = next.width > 0 && next.height > 0;
     if (!sized) return;
     if (canvas.width !== next.width) canvas.width = next.width;
@@ -286,11 +343,12 @@ export function startFabricCanvas(canvas: HTMLCanvasElement): () => void {
   // oxlint-disable-next-line t3code/no-raw-resize-observer -- Sets no React state, and must redraw in the observer's own frame, which observeResize's flushSync batching does not offer.
   const resizeObserver = new ResizeObserver((entries) => {
     const box = entries.at(-1)?.contentBoxSize[0];
-    if (box !== undefined) resize(box.inlineSize, box.blockSize);
+    if (box !== undefined) css = { width: box.inlineSize, height: box.blockSize };
     else {
       const rect = canvas.getBoundingClientRect();
-      resize(rect.width, rect.height);
+      css = { width: rect.width, height: rect.height };
     }
+    resize();
   });
   resizeObserver.observe(canvas);
 
@@ -323,25 +381,39 @@ export function startFabricCanvas(canvas: HTMLCanvasElement): () => void {
     fabric = createProgram(gl);
     if (fabric === null) return;
     gl.viewport(0, 0, cells.width, cells.height);
-    inkText = null;
+    inkKey = null;
     if (ready()) drawStill();
     sync();
   };
   canvas.addEventListener("webglcontextlost", onContextLost);
   canvas.addEventListener("webglcontextrestored", onContextRestored);
 
-  return () => {
-    disposed = true;
-    cancelAnimationFrame(frame);
-    frame = 0;
-    resizeObserver.disconnect();
-    intersectionObserver?.disconnect();
-    themeObserver.disconnect();
-    document.removeEventListener("visibilitychange", onVisibility);
-    motion.removeEventListener("change", onVisibility);
-    canvas.removeEventListener("webglcontextlost", onContextLost);
-    canvas.removeEventListener("webglcontextrestored", onContextRestored);
-    // A remount reuses this canvas's context, so it is cleaned rather than lost.
-    if (fabric !== null) gl.deleteProgram(fabric.program);
+  return {
+    update(next) {
+      if (disposed) return;
+      const previous = params;
+      params = next;
+      if (next.ink !== previous.ink) readInk();
+      // Only the uniforms change; the program and the loop stay.
+      if (next.cellSize !== previous.cellSize) resize();
+      else {
+        if (ready() && !animating()) drawStill();
+        sync();
+      }
+    },
+    dispose() {
+      disposed = true;
+      cancelAnimationFrame(frame);
+      frame = 0;
+      resizeObserver.disconnect();
+      intersectionObserver?.disconnect();
+      themeObserver.disconnect();
+      document.removeEventListener("visibilitychange", onVisibility);
+      motion.removeEventListener("change", onVisibility);
+      canvas.removeEventListener("webglcontextlost", onContextLost);
+      canvas.removeEventListener("webglcontextrestored", onContextRestored);
+      // A remount reuses this canvas's context, so it is cleaned rather than lost.
+      if (fabric !== null) gl.deleteProgram(fabric.program);
+    },
   };
 }

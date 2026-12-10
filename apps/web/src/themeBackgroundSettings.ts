@@ -9,10 +9,22 @@ import { useSyncExternalStore } from "react";
  */
 export const THEME_BACKGROUND_STORAGE_KEY = "t3code:theme-background:v1";
 
-const percent = (maximum: number) => Schema.Int.check(Schema.isBetween({ minimum: 0, maximum }));
+const between = (minimum: number, maximum: number) =>
+  Schema.Int.check(Schema.isBetween({ minimum, maximum }));
+const percent = (maximum: number) => between(0, maximum);
 
 export const MAX_THEME_BACKGROUND_BRIGHTNESS = 200;
 export const MAX_THEME_BACKGROUND_BLUR = 24;
+/** Ranges of the dither parameters, inclusive; see ThemeBackgroundSettings. */
+export const FABRIC_SPEED_RANGE = { min: 0, max: 400 } as const;
+export const FABRIC_SCALE_RANGE = { min: 25, max: 400 } as const;
+export const FABRIC_CELL_SIZE_RANGE = { min: 1, max: 12 } as const;
+export const FABRIC_STRENGTH_RANGE = { min: 0, max: 400 } as const;
+export const FABRIC_COVERAGE_RANGE = { min: 0, max: 100 } as const;
+export const DITHER_CELL_SIZE_RANGE = { min: 1, max: 12 } as const;
+export const DITHER_COLOR_STEPS_RANGE = { min: 1, max: 8 } as const;
+const inRange = (range: { readonly min: number; readonly max: number }) =>
+  between(range.min, range.max);
 export const ThemeBackgroundLayer = Schema.Literals(["off", "image", "dither"]);
 export type ThemeBackgroundLayer = typeof ThemeBackgroundLayer.Type;
 
@@ -25,6 +37,14 @@ const FIELD_SCHEMAS = {
   fade: percent(100),
   composerOpacity: percent(100),
   fabric: Schema.Boolean,
+  fabricSpeed: inRange(FABRIC_SPEED_RANGE),
+  fabricScale: inRange(FABRIC_SCALE_RANGE),
+  fabricCellSize: inRange(FABRIC_CELL_SIZE_RANGE),
+  fabricInk: Schema.NullOr(Schema.String.check(Schema.isPattern(/^#[0-9a-f]{6}$/i))),
+  fabricStrength: inRange(FABRIC_STRENGTH_RANGE),
+  fabricCoverage: inRange(FABRIC_COVERAGE_RANGE),
+  ditherCellSize: inRange(DITHER_CELL_SIZE_RANGE),
+  ditherColorSteps: inRange(DITHER_COLOR_STEPS_RANGE),
 } as const;
 
 export type ThemeBackgroundSettings = {
@@ -37,24 +57,52 @@ export type ThemeBackgroundSettings = {
   readonly composerOpacity: number;
   /** Capy's animated dither, drawn over the background whatever `layer` is. */
   readonly fabric: boolean;
+  /** Fabric animation speed, in percent of Capy's. */
+  readonly fabricSpeed: number;
+  /** Fabric pattern size, in percent of Capy's: larger is coarser, smaller is busier. */
+  readonly fabricScale: number;
+  /** Edge of a fabric cell, in CSS pixels. */
+  readonly fabricCellSize: number;
+  /** The fabric's `#rrggbb` colour, or null for the theme's `--theme-background-fabric-ink`. */
+  readonly fabricInk: string | null;
+  /** Fabric opacity, in percent of Capy's (25% in dark mode, 20% in light). */
+  readonly fabricStrength: number;
+  /** How much of the area the fabric fills: 50 is Capy's, 0 none, 100 nearly all. */
+  readonly fabricCoverage: number;
+  /** Edge of an image dither cell, in CSS pixels. */
+  readonly ditherCellSize: number;
+  /** Brightness levels per channel in the dithered image. */
+  readonly ditherColorSteps: number;
 };
 
 /**
- * While `layer` is "off", only theme CSS paints `--theme-background-image`, so existing themes
- * look the same.
+ * Capy's defaults: its appearance defaults to the "dither" effect, which dithers the background
+ * image and draws the fabric, with every slider at Capy's value. With `layer` "off", only theme
+ * CSS paints `--theme-background-image`.
  */
 export const DEFAULT_THEME_BACKGROUND_SETTINGS: ThemeBackgroundSettings = {
-  layer: "off",
+  layer: "dither",
   brightness: 100,
   blur: 0,
   opacity: 100,
   overlay: 0,
   fade: 100,
   composerOpacity: 100,
-  fabric: false,
+  fabric: true,
+  // Capy's values (its fabric and ImageDithering props), so the defaults look like Capy.
+  fabricSpeed: 100,
+  fabricScale: 100,
+  fabricCellSize: 3,
+  fabricInk: null,
+  fabricStrength: 100,
+  fabricCoverage: 50,
+  ditherCellSize: 2,
+  ditherColorSteps: 4,
 };
 
 const FIELD_KEYS = Object.keys(FIELD_SCHEMAS) as (keyof ThemeBackgroundSettings)[];
+
+const decodeFabricInk = Schema.decodeUnknownSync(FIELD_SCHEMAS.fabricInk);
 
 const FIELD_DECODERS = {
   layer: Schema.decodeUnknownSync(FIELD_SCHEMAS.layer),
@@ -65,6 +113,15 @@ const FIELD_DECODERS = {
   fade: Schema.decodeUnknownSync(FIELD_SCHEMAS.fade),
   composerOpacity: Schema.decodeUnknownSync(FIELD_SCHEMAS.composerOpacity),
   fabric: Schema.decodeUnknownSync(FIELD_SCHEMAS.fabric),
+  fabricSpeed: Schema.decodeUnknownSync(FIELD_SCHEMAS.fabricSpeed),
+  fabricScale: Schema.decodeUnknownSync(FIELD_SCHEMAS.fabricScale),
+  fabricCellSize: Schema.decodeUnknownSync(FIELD_SCHEMAS.fabricCellSize),
+  // Lower case, so a colour picker's value and a stored one compare equal.
+  fabricInk: (input: unknown) => decodeFabricInk(input)?.toLowerCase() ?? null,
+  fabricStrength: Schema.decodeUnknownSync(FIELD_SCHEMAS.fabricStrength),
+  fabricCoverage: Schema.decodeUnknownSync(FIELD_SCHEMAS.fabricCoverage),
+  ditherCellSize: Schema.decodeUnknownSync(FIELD_SCHEMAS.ditherCellSize),
+  ditherColorSteps: Schema.decodeUnknownSync(FIELD_SCHEMAS.ditherColorSteps),
 } satisfies { readonly [K in keyof ThemeBackgroundSettings]: (input: unknown) => unknown };
 
 function decodeField<K extends keyof ThemeBackgroundSettings>(

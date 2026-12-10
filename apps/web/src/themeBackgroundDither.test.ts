@@ -1,28 +1,42 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { coverTextureSize } from "./themeBackgroundDither";
+import { ditherCanvasSize, ditherTextureSize } from "./themeBackgroundDither";
 
-describe("coverTextureSize", () => {
-  it.each([
-    {
-      case: "shrinks a huge image to what cover fit shows on the canvas",
-      image: { width: 8192, height: 8192 },
-      canvas: { width: 1920, height: 1080 },
-      expected: { width: 1920, height: 1920 },
-    },
-    {
-      case: "never upscales a small image",
-      image: { width: 800, height: 600 },
-      canvas: { width: 2560, height: 1440 },
-      expected: { width: 800, height: 600 },
-    },
-    {
-      case: "holds the hard cap when cover fit would need more",
-      image: { width: 4000, height: 16000 },
-      canvas: { width: 3840, height: 2160 },
-      expected: { width: 1024, height: 4096 },
-    },
-  ])("$case", ({ image, canvas, expected }) => {
-    expect(coverTextureSize(image, canvas, 4096)).toEqual(expected);
+describe("ditherTextureSize", () => {
+  it("keeps the image's own size, as Capy uploads the decoded image as is", () => {
+    // Not shrunk to the canvas: Capy samples the full image once per cell without mipmaps.
+    expect(ditherTextureSize({ width: 6000, height: 4000 }, 16384)).toEqual({
+      width: 6000,
+      height: 4000,
+    });
+    expect(ditherTextureSize({ width: 300, height: 200 }, 16384)).toEqual({
+      width: 300,
+      height: 200,
+    });
+  });
+
+  it("shrinks only an image the GPU cannot hold, keeping its aspect ratio", () => {
+    expect(ditherTextureSize({ width: 20000, height: 10000 }, 16384)).toEqual({
+      width: 16384,
+      height: 8192,
+    });
+    expect(ditherTextureSize({ width: 3000, height: 9000 }, 4096)).toEqual({
+      width: 1365,
+      height: 4096,
+    });
+  });
+});
+
+describe("ditherCanvasSize", () => {
+  it("is one canvas pixel per CSS pixel, as Capy's maxPixelCount of the CSS area", () => {
+    // 1920x1200 at 125% scaling is a 1536x960 CSS window: 1536x960 canvas pixels, not 1920x1200.
+    expect(ditherCanvasSize({ width: 1536, height: 960 })).toEqual({ width: 1536, height: 960 });
+  });
+
+  it("rounds a fractional CSS box", () => {
+    expect(ditherCanvasSize({ width: 1200.6, height: 800.4 })).toEqual({
+      width: 1201,
+      height: 800,
+    });
   });
 });

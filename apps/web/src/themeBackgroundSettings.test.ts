@@ -62,13 +62,86 @@ describe("decodeThemeBackgroundSettings", () => {
     ).toEqual({ ...store.DEFAULT_THEME_BACKGROUND_SETTINGS, brightness: 80, composerOpacity: 40 });
   });
 
-  it("defaults fabric to off and decodes only a boolean", async () => {
+  it("defaults to Capy's appearance: its dither effect and its slider values", async () => {
     const store = await loadStore(fakeStorage());
-    expect(store.DEFAULT_THEME_BACKGROUND_SETTINGS.fabric).toBe(false);
-    expect(store.decodeThemeBackgroundSettings({}).fabric).toBe(false);
+    // Capy's stored-appearance defaults are {effect: "dither"} and {brightness: 100, blur: 0,
+    // fade: 100, opacity: 100, overlay: 0, inputOpacity: 100}; its "dither" effect both dithers
+    // the image and draws the fabric.
+    expect(store.DEFAULT_THEME_BACKGROUND_SETTINGS).toMatchObject({
+      layer: "dither",
+      fabric: true,
+      brightness: 100,
+      blur: 0,
+      fade: 100,
+      opacity: 100,
+      overlay: 0,
+      composerOpacity: 100,
+    });
+  });
+
+  it("decodes fabric only as a boolean", async () => {
+    const store = await loadStore(fakeStorage());
+    expect(store.decodeThemeBackgroundSettings({ fabric: false }).fabric).toBe(false);
     expect(store.decodeThemeBackgroundSettings({ fabric: true }).fabric).toBe(true);
     for (const invalid of [1, "true", null, {}]) {
       expect(store.decodeThemeBackgroundSettings({ fabric: invalid, blur: 6 })).toEqual({
+        ...store.DEFAULT_THEME_BACKGROUND_SETTINGS,
+        blur: 6,
+      });
+    }
+  });
+
+  it("defaults the dither parameters to Capy's values", async () => {
+    const store = await loadStore(fakeStorage());
+    // Capy: fabric size 3, animationSpeed .5 and scale 2 (100% here), smoothstep(.3, .9) as is
+    // (coverage 50), the theme's --shader-ink; ImageDithering size 2 and colorSteps 4.
+    expect(store.DEFAULT_THEME_BACKGROUND_SETTINGS).toMatchObject({
+      fabricSpeed: 100,
+      fabricScale: 100,
+      fabricCellSize: 3,
+      fabricInk: null,
+      fabricStrength: 100,
+      fabricCoverage: 50,
+      ditherCellSize: 2,
+      ditherColorSteps: 4,
+    });
+  });
+
+  it("decodes each dither parameter on its own, in range", async () => {
+    const store = await loadStore(fakeStorage());
+    const decoded = store.decodeThemeBackgroundSettings({
+      fabricSpeed: 250,
+      fabricScale: 10,
+      fabricCellSize: 6,
+      fabricInk: "#A1b2C3",
+      fabricStrength: 401,
+      fabricCoverage: 70,
+      ditherCellSize: 0,
+      ditherColorSteps: 8,
+    });
+    expect(decoded).toEqual({
+      ...store.DEFAULT_THEME_BACKGROUND_SETTINGS,
+      fabricSpeed: 250,
+      fabricCellSize: 6,
+      fabricInk: "#a1b2c3",
+      fabricCoverage: 70,
+      ditherColorSteps: 8,
+    });
+  });
+
+  it.each([
+    ["fabricSpeed", [-1, 401, 1.5, "100"]],
+    ["fabricScale", [24, 401, 50.5]],
+    ["fabricCellSize", [0, 13, 2.5]],
+    ["fabricInk", ["red", "#fff", "a1b2c3", "#a1b2c3ff", 0]],
+    ["fabricStrength", [-1, 401]],
+    ["fabricCoverage", [-1, 101]],
+    ["ditherCellSize", [0, 13]],
+    ["ditherColorSteps", [0, 9, 3.5]],
+  ])("rejects an invalid %s and keeps the other fields", async (key, values) => {
+    const store = await loadStore(fakeStorage());
+    for (const value of values) {
+      expect(store.decodeThemeBackgroundSettings({ [key]: value, blur: 6 })).toEqual({
         ...store.DEFAULT_THEME_BACKGROUND_SETTINGS,
         blur: 6,
       });
@@ -152,10 +225,20 @@ describe("stored settings", () => {
     const storage = fakeStorage();
     const store = await loadStore(storage);
     expect(store.isDefaultThemeBackgroundSettings(store.getThemeBackgroundSettings())).toBe(true);
-    store.updateThemeBackgroundSettings({ fabric: true });
+    store.updateThemeBackgroundSettings({ fabric: false });
     expect(store.isDefaultThemeBackgroundSettings(store.getThemeBackgroundSettings())).toBe(false);
     store.resetThemeBackgroundSettings();
-    expect(store.getThemeBackgroundSettings().fabric).toBe(false);
+    expect(store.getThemeBackgroundSettings().fabric).toBe(true);
+    expect(storage.items.has(KEY)).toBe(false);
+  });
+
+  it("sets a fabric ink and goes back to the theme's with null", async () => {
+    const storage = fakeStorage();
+    const store = await loadStore(storage);
+    store.updateThemeBackgroundSettings({ fabricInk: "#123abc" });
+    expect(store.getThemeBackgroundSettings().fabricInk).toBe("#123abc");
+    store.updateThemeBackgroundSettings({ fabricInk: null });
+    expect(store.getThemeBackgroundSettings().fabricInk).toBeNull();
     expect(storage.items.has(KEY)).toBe(false);
   });
 
@@ -235,7 +318,7 @@ describe("subscribeThemeBackgroundSettings", () => {
     const stop = store.watchThemeBackgroundSettings((settings) => seen.push(settings.layer));
     store.updateThemeBackgroundSettings({ layer: "image" });
     stop();
-    store.updateThemeBackgroundSettings({ layer: "dither" });
-    expect(seen).toEqual(["off", "image"]);
+    store.updateThemeBackgroundSettings({ layer: "off" });
+    expect(seen).toEqual(["dither", "image"]);
   });
 });

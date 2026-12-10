@@ -94,11 +94,11 @@ Delete the image file to remove it.
 
 #### Background layer
 
-To show a theme's background image without writing CSS, open **Settings → Appearance → Background image** and set **Background layer** to **Image** or **Dithered**. The layer covers whatever the theme's CSS paints under the conversation, so leave it **Off** to keep the theme's own look. Mobile does not show background images.
+The app draws the theme's background image (or your own) under the conversation itself, set under **Settings → Appearance → Background image → Background layer**. It defaults to **Dithered**, with every setting at Capy's default, because this fork imitates Capy's background. The layer covers whatever the theme's CSS paints under the conversation, so set it to **Off** to keep the theme's own look. With no image at all it draws nothing. Mobile does not show background images.
 
-- **Dithered** redraws the image as a pixel-art ordered dither, recomputed whenever the window, zoom, or display changes, so it stays crisp at any size.
-- **Brightness**, **Blur**, and **Image opacity** adjust the image; **Overlay** covers it with the theme's background color, and **Bottom fade** fades it out toward the composer.
-- **Composer opacity** replaces **Glass opacity** for the composer while the layer is on.
+- **Dithered** redraws the image with Capy's own dither shader (paper-shaders' ImageDithering, cover-fit, 8×8 ordered dither in 2 px cells, 4 brightness levels, original colors). It samples the full-resolution image once per cell, draws one canvas pixel per CSS pixel, scales up without smoothing, and keeps the plain image underneath. It is redrawn whenever the window or zoom changes. **Dither cell size** (1–12 px, default 2) and **Color steps** (1–8, default 4) tune it.
+- **Brightness**, **Blur**, and **Image opacity** adjust the image; **Overlay** covers it with the theme's background color, and **Bottom fade** fades it out toward the composer. As in Capy, the image is drawn at 70% of **Image opacity** in dark appearance and 60% in light.
+- **Composer opacity** works like Capy's input opacity: below 100% the composer is a see-through card, without the glass blur, so the background shows through it. It replaces **Glass opacity** for the composer while the layer is on.
 
 To use your own image instead, choose **Choose image** in the **Your background image** row and pick a JPEG, PNG, or WebP file (up to 16 MB). The layer then draws your image in **Image** and **Dithered** mode, whether or not the current theme has an image, and choosing one while the layer is **Off** switches it to **Image**. **Remove** goes back to the theme's image. The file stays in this frontend's browser storage (IndexedDB) on this device and is never uploaded; open windows of the same frontend switch to it right away. It changes only what the app's layer draws: theme CSS still sees the theme's own image in `--theme-background-image`.
 
@@ -110,9 +110,16 @@ To use this on the official desktop app, load a build of this fork with **View �
 
 #### Animated dither
 
-**Settings → Appearance → Background image → Animated dither** (web and desktop, per device, off by default) draws a slow, drifting dithered pattern over the background and under the conversation's content. It works with any **Background layer** setting, including **Off**, and sits above the theme's own background image, the app's image layer, and that layer's overlay and fade.
+**Settings → Appearance → Background image → Animated dither** (web and desktop, per device, on by default, as Capy's dither effect) draws a slow, drifting dithered pattern over the background and under the conversation's content. It works with any **Background layer** setting, including **Off**, and sits above the theme's own background image, the app's image layer, and that layer's overlay and fade.
 
-- The pattern is an 8×8 ordered dither in 3 px cells, so it looks the same at any display scaling. It is drawn on a WebGL2 canvas at no more than 30 frames per second; a device without WebGL2 shows nothing.
-- It is drawn at 20% opacity in light appearance and 25% in dark appearance (multiply and screen blending), in the color `#778abd`.
+- The pattern is Capy's: drifting simplex noise as an 8×8 ordered dither in 3 px cells, so it looks the same at any display scaling. It is drawn on a WebGL2 canvas at no more than 30 frames per second; a device without WebGL2 shows nothing.
+- It is drawn at 20% opacity in light appearance and 25% in dark appearance (multiply and screen blending), in the theme's ink color, else Capy's: `#778abd` in light appearance and the darker `#566a9e` in dark. As in Capy, a radial mask keeps it to the top and the sides of the conversation, clear of the messages and the composer. When there is no background image at all, Capy's bottom fade is drawn over it.
+- While it is on, these rows tune it; each has a reset button, and the defaults are Capy's values:
+  - **Dither speed** (0–400%, default 100%): how fast it drifts. 0% holds a still frame.
+  - **Pattern size** (25–400%, default 100%): the size of the drifting shapes.
+  - **Dither dot size** (1–12 px, default 3 px): the edge of each dot.
+  - **Coverage** (0–100%, default 50%): how much of the area the pattern fills.
+  - **Dither strength** (0–400%, default 100%): its opacity relative to Capy's 20% or 25%, up to fully opaque.
+  - **Dither color**: your own color. Until you pick one it uses the theme's ink; reset goes back to it.
 - It stops while the window is hidden or scrolled out of view, and shows one still frame when your system asks to reduce motion.
-- Theme CSS can recolor it by setting `--theme-background-fabric-ink` to any CSS color, for example `:root { --theme-background-fabric-ink: #c0a060; }`. It can also restyle the canvas through `[data-theme-background-fabric]`.
+- Theme CSS can recolor it (unless you picked a **Dither color**) by setting `--theme-background-fabric-ink` to any CSS color, for example `:root { --theme-background-fabric-ink: #c0a060; }`. It can also restyle the canvas through `[data-theme-background-fabric]`.
