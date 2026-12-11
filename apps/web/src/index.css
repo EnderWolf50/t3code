@@ -2892,6 +2892,16 @@ code {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
+/* The row under the card (environment, worktree, branch) wears page-coloured glass to hide the
+   timeline scrolling behind it. The new-thread screen has no timeline, so over a background the
+   glass would only show as a band; Capy leaves that row bare. */
+[data-workspace-area="conversation"]:has(> [data-theme-background])
+  ~ [data-chat-composer-overlay]
+  [data-slot="composer-context-strip"] {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
 [data-theme-background-layer] {
   position: absolute;
   inset: 0;
